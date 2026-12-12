@@ -1,0 +1,443 @@
+"""Command-line interface for Nemo (`nemo`)."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import ctypes
+from getpass import getpass
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+from typing import Any
+
+from nemo import __version__
+from nemo.agent import AgentCallbacks, AgentSession, format_tool_preview
+from nemo.config import (
+    NemoConfig,
+    delete_api_key,
+    get_api_key,
+    get_config_path,
+    load_config,
+    save_api_key,
+    set_config_value,
+)
+from nemo.doctor import run_doctor
+from nemo.llm import NemotronClient
+from nemo.ratelimit import get_shared_limiter
+from nemo.safety import ApprovalRequest, SafetyPolicy
+from nemo.tools import build_builtin_tools
+
+
+class ConsoleStyle:
+    """UTF-8 and ANSI color helper with --no-color fallback."""
+
+    def __init__(self, use_color: bool = True) -> None:
+        self.use_color = use_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+        if self.use_color and sys.platform == "win32":
+            _enable_windows_ansi()
+
+    def dim(self, text: str) -> str:
+        return f"\033[2m{text}\033[0m" if self.use_color else text
+
+    def cyan(self, text: str) -> str:
+        return f"\033[36m{text}\033[0m" if self.use_color else text
+
+    def green(self, text: str) -> str:
+        return f"\033[32m{text}\033[0m" if self.use_color else text
+
+    def yellow(self, text: str) -> str:
+        return f"\033[33m{text}\033[0m" if self.use_color else text
+
+    def red(self, text: str) -> str:
+        return f"\033[31m{text}\033[0m" if self.use_color else text
+
+    def bold(self, text: str) -> str:
+        return f"\033[1m{text}\033[0m" if self.use_color else text
+
+
+def _enable_windows_ansi() -> None:
+    try:
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+    except Exception:
+        pass
+
+
+def _configure_utf8_streams() -> None:
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--dir",
+        action="append",
+        default=argparse.SUPPRESS,
+        help="Allowed folder root (repeatable; defaults to current directory).",
+    )
+    common.add_argument(
+        "--mode",
+        choices=["readonly", "edit"],
+        default=argparse.SUPPRESS,
+        help="Permission mode: readonly (default) or edit.",
+    )
+    common.add_argument(
+        "--model",
+        default=argparse.SUPPRESS,
+        help="Override Nemotron model slug.",
+    )
+    common.add_argument(
+        "--no-thinking",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Disable reasoning output.",
+    )
+    common.add_argument(
+        "--no-color",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Disable ANSI terminal colors.",
+    )
+
+    parser = argparse.ArgumentParser(
+        prog="nemo",
+        description="Nemo: personal local AI agent powered by NVIDIA Nemotron.",
+        parents=[common],
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}"
+    )
+
+    sub = parser.add_subparsers(dest="command")
+
+    run_p = sub.add_parser("run", parents=[common], help="Run a one-shot task.")
+    run_p.add_argument("task", help="Task prompt for Nemo.")
+
+    sub.add_parser("login", parents=[common], help="Store NVIDIA_API_KEY in Windows Credential Manager.")
+    sub.add_parser("logout", parents=[common], help="Remove stored NVIDIA_API_KEY from Credential Manager.")
+
+    doc_p = sub.add_parser("doctor", parents=[common], help="Run environment and API health checks.")
+    doc_p.add_argument(
+        "--skip-api",
+        action="store_true",
+        help="Skip the live NVIDIA API ping check.",
+    )
+
+    cfg_p = sub.add_parser("config", parents=[common], help="Inspect or update config.toml.")
+    cfg_sub = cfg_p.add_subparsers(dest="config_action")
+    cfg_sub.add_parser("show", help="Show active configuration (secrets redacted).")
+    cfg_set = cfg_sub.add_parser("set", help="Update a configuration key.")
+    cfg_set.add_argument("key", help="Configuration key name.")
+    cfg_set.add_argument("value", help="New value.")
+
+    return parser
+
+
+def _make_cli_approver(style: ConsoleStyle):
+    async def approve(req: ApprovalRequest) -> bool:
+        print()
+        print(style.yellow(f"[approval required] {req.tool_name}"))
+        print(style.dim(f"  reason: {req.reason}"))
+        print(style.dim(f"  args:   {json.dumps(req.args, ensure_ascii=False)}"))
+        answer = await asyncio.to_thread(input, "Allow this action? [y/N] ")
+        return answer.strip().lower() == "y"
+
+    return approve
+
+
+def _make_session(args: argparse.Namespace, style: ConsoleStyle) -> AgentSession:
+    cfg: NemoConfig = load_config()
+    if getattr(args, "model", None):
+        cfg.model = args.model
+    if getattr(args, "mode", None):
+        cfg.mode = args.mode
+    if getattr(args, "no_thinking", False):
+        cfg.enable_thinking = False
+    if getattr(args, "dir", None):
+        cfg.allowed_roots = [str(Path(d).expanduser().resolve()) for d in args.dir]
+
+    api_key = get_api_key()
+    if not api_key:
+        raise RuntimeError(
+            "Missing NVIDIA API key. Run `nemo login` or set `$env:NVIDIA_API_KEY`."
+        )
+
+    roots = cfg.resolved_roots()
+    safety = SafetyPolicy(
+        mode=cfg.mode,  # type: ignore[arg-type]
+        allowed_roots=roots,
+        approve_fn=_make_cli_approver(style),
+    )
+    tools = build_builtin_tools(
+        safety=safety,
+        max_tool_chars=cfg.max_tool_chars,
+        command_timeout=cfg.command_timeout,
+    )
+    limiter = get_shared_limiter(max_rpm=cfg.rpm_limit, min_gap=cfg.min_request_gap)
+    llm = NemotronClient(cfg, api_key=api_key, rate_limiter=limiter)
+    return AgentSession(
+        config=cfg,
+        llm=llm,
+        safety=safety,
+        tools=tools,
+        model=cfg.model,
+        enable_thinking=cfg.enable_thinking,
+    )
+
+
+def _make_callbacks(style: ConsoleStyle, show_thinking: bool) -> AgentCallbacks:
+    state = {"in_reasoning": False, "had_content": False}
+
+    def on_step(step: int, max_steps: int) -> None:
+        if state["in_reasoning"]:
+            print("\033[0m" if style.use_color else "", flush=True)
+            state["in_reasoning"] = False
+        state["had_content"] = False
+        print(style.dim(f"[step {step}/{max_steps}]"), flush=True)
+
+    def on_reasoning(delta: str) -> None:
+        if not show_thinking:
+            return
+        if not state["in_reasoning"]:
+            if style.use_color:
+                print("\033[2m", end="", flush=True)
+            else:
+                print("[thinking] ", end="", flush=True)
+            state["in_reasoning"] = True
+        print(delta, end="", flush=True)
+
+    def on_content(delta: str) -> None:
+        if state["in_reasoning"]:
+            if style.use_color:
+                print("\033[0m", end="")
+            print()
+            state["in_reasoning"] = False
+        state["had_content"] = True
+        print(delta, end="", flush=True)
+
+    def on_tool_start(name: str, args: dict[str, Any]) -> None:
+        if state["in_reasoning"]:
+            if style.use_color:
+                print("\033[0m", end="")
+            print()
+            state["in_reasoning"] = False
+        if state["had_content"]:
+            print()
+            state["had_content"] = False
+        print(style.cyan(f"[tool] {name} {format_tool_preview(args)}"), flush=True)
+
+    def on_tool_end(name: str, result: str) -> None:
+        preview = result.splitlines()[0][:100] if result else ""
+        if result.startswith(("Error", "Blocked", "User denied")):
+            print(style.red(f"[tool result] {name} -> {result[:300]}"), flush=True)
+        else:
+            print(style.dim(f"[tool result] {name} -> {len(result)} chars ({preview})"), flush=True)
+
+    def on_rate_limit(seconds_left: int, attempt: int) -> None:
+        print(
+            style.yellow(f"\r[rate limited (attempt {attempt}), retrying in {seconds_left}s] "),
+            end="",
+            flush=True,
+        )
+        if seconds_left <= 1:
+            print()
+
+    return AgentCallbacks(
+        on_step=on_step,
+        on_reasoning=on_reasoning,
+        on_content=on_content,
+        on_tool_start=on_tool_start,
+        on_tool_end=on_tool_end,
+        on_rate_limit=on_rate_limit,
+    )
+
+
+async def _run_interactive(session: AgentSession, style: ConsoleStyle) -> int:
+    roots_str = ", ".join(str(r) for r in session.safety.allowed_roots)
+    print(style.bold(f"Nemo v{__version__}"))
+    print(style.dim(f"Model:   {session.model}"))
+    print(style.dim(f"Mode:    {session.safety.mode}"))
+    print(style.dim(f"Roots:   {roots_str}"))
+    print(style.dim("Commands: /mode readonly|edit, /clear, /help, exit\n"))
+
+    while True:
+        try:
+            prompt = (await asyncio.to_thread(input, "You: ")).strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+
+        if not prompt:
+            continue
+        if prompt.lower() in {"exit", "quit"}:
+            return 0
+        if prompt == "/help":
+            print(
+                "Commands:\n"
+                "  /mode readonly|edit  Switch permission mode\n"
+                "  /clear               Reset conversation history\n"
+                "  exit | quit          Exit Nemo\n"
+            )
+            continue
+        if prompt == "/clear":
+            session.reset_history()
+            print(style.dim("Conversation cleared.\n"))
+            continue
+        if prompt.startswith("/mode"):
+            parts = prompt.split()
+            if len(parts) == 2 and parts[1] in {"readonly", "edit"}:
+                session.set_mode(parts[1])  # type: ignore[arg-type]
+                print(style.green(f"Mode switched to {parts[1]}.\n"))
+            else:
+                print(style.red("Usage: /mode readonly | /mode edit\n"))
+            continue
+
+        callbacks = _make_callbacks(style, session.enable_thinking)
+        cancel_event = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        turn_task = asyncio.create_task(
+            session.run_turn(prompt, callbacks=callbacks, cancel_event=cancel_event)
+        )
+        prev_sigint = signal.getsignal(signal.SIGINT)
+
+        def _handle_sigint(_signum: int, _frame: Any) -> None:
+            cancel_event.set()
+            loop.call_soon_threadsafe(turn_task.cancel)
+
+        signal.signal(signal.SIGINT, _handle_sigint)
+        try:
+            result = await turn_task
+            print()
+            if result.stopped_reason == "max_steps":
+                print(style.yellow(f"[stopped after max {session.config.max_steps} steps]"))
+            elif result.stopped_reason == "max_runtime":
+                print(style.yellow("[stopped after reaching max runtime]"))
+            elif result.stopped_reason == "cancelled":
+                print(style.yellow("[turn cancelled]"))
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            if not turn_task.done():
+                turn_task.cancel()
+                try:
+                    await turn_task
+                except asyncio.CancelledError:
+                    pass
+            print(style.yellow("\n[turn cancelled]\n"))
+        except Exception as exc:
+            print(style.red(f"\nError: {exc}\n"))
+        finally:
+            signal.signal(signal.SIGINT, prev_sigint)
+
+
+async def _run_oneshot(session: AgentSession, task: str, style: ConsoleStyle) -> int:
+    callbacks = _make_callbacks(style, session.enable_thinking)
+    try:
+        result = await session.run_turn(task, callbacks=callbacks)
+        print()
+        if result.stopped_reason != "completed":
+            print(style.yellow(f"[stopped: {result.stopped_reason}]"))
+            return 1
+        return 0
+    except KeyboardInterrupt:
+        print(style.yellow("\n[cancelled]"))
+        return 1
+    except Exception as exc:
+        print(style.red(f"\nError: {exc}"))
+        return 1
+
+
+def _cmd_login(style: ConsoleStyle) -> int:
+    try:
+        key = getpass("Enter NVIDIA_API_KEY (input hidden): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 1
+    if not key:
+        print(style.red("Error: API key cannot be empty."))
+        return 1
+    save_api_key(key)
+    print(style.green("NVIDIA API key saved to Windows Credential Manager."))
+    return 0
+
+
+def _cmd_logout(style: ConsoleStyle) -> int:
+    if delete_api_key():
+        print(style.green("Removed NVIDIA API key from Windows Credential Manager."))
+    else:
+        print(style.dim("No stored NVIDIA API key found in Windows Credential Manager."))
+    return 0
+
+
+async def _cmd_doctor(style: ConsoleStyle, skip_api: bool) -> int:
+    checks = await run_doctor(check_api=not skip_api)
+    all_passed = True
+    for chk in checks:
+        tag = style.green("PASS") if chk.passed else style.red("FAIL")
+        print(f"[{tag}] {chk.name}: {chk.detail}")
+        if not chk.passed:
+            all_passed = False
+            if chk.fix:
+                print(style.yellow(f"       Fix: {chk.fix}"))
+    return 0 if all_passed else 1
+
+
+def _cmd_config(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    action = getattr(args, "config_action", None) or "show"
+    if action == "show":
+        cfg = load_config()
+        print(f"Config path: {get_config_path()}")
+        print(json.dumps(cfg.to_safe_dict(), indent=2))
+        return 0
+    if action == "set":
+        try:
+            cfg = set_config_value(args.key, args.value)
+        except Exception as exc:
+            print(style.red(f"Error: {exc}"))
+            return 1
+        print(style.green(f"Updated {args.key} in {get_config_path()}"))
+        print(json.dumps(cfg.to_safe_dict(), indent=2))
+        return 0
+    return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for the `nemo` CLI."""
+    _configure_utf8_streams()
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    style = ConsoleStyle(use_color=not getattr(args, "no_color", False))
+
+    cmd = getattr(args, "command", None)
+    if cmd == "login":
+        return _cmd_login(style)
+    if cmd == "logout":
+        return _cmd_logout(style)
+    if cmd == "config":
+        return _cmd_config(args, style)
+    if cmd == "doctor":
+        return asyncio.run(_cmd_doctor(style, skip_api=bool(getattr(args, "skip_api", False))))
+
+    try:
+        session = _make_session(args, style)
+    except Exception as exc:
+        print(style.red(f"Error: {exc}"))
+        return 1
+
+    if cmd == "run":
+        return asyncio.run(_run_oneshot(session, args.task, style))
+    return asyncio.run(_run_interactive(session, style))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

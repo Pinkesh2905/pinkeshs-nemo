@@ -1,0 +1,256 @@
+"""Configuration and credential management for Nemo."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
+    import tomli as tomllib  # type: ignore[no-redef]
+
+import keyring
+from keyring.errors import PasswordDeleteError
+
+APP_NAME = "nemo"
+KEYRING_SERVICE = "nemo-agent"
+KEYRING_USERNAME = "nvidia_api_key"
+DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+ALT_MODEL = "nvidia/nemotron-3-super-120b-a12b"
+
+
+def get_data_dir() -> Path:
+    """Return the persistent user data directory (%APPDATA%\\nemo)."""
+    override = os.environ.get("NEMO_DATA_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        return Path(appdata) / APP_NAME
+    return Path.home() / ".config" / APP_NAME
+
+
+def get_config_path() -> Path:
+    """Return the path to config.toml."""
+    override = os.environ.get("NEMO_CONFIG_PATH")
+    if override:
+        return Path(override).expanduser().resolve()
+    return get_data_dir() / "config.toml"
+
+
+@dataclass
+class NemoConfig:
+    """Runtime configuration for Nemo."""
+
+    base_url: str = DEFAULT_BASE_URL
+    model: str = DEFAULT_MODEL
+    alt_model: str = ALT_MODEL
+    temperature: float = 1.0
+    top_p: float = 0.95
+    max_tokens: int = 8192
+    reasoning_budget: int = 4096
+    enable_thinking: bool = True
+    max_steps: int = 80
+    max_tool_chars: int = 15000
+    keep_full_tool_results: int = 3
+    rpm_limit: int = 40
+    min_request_gap: float = 1.6
+    mode: str = "readonly"
+    allowed_roots: list[str] = field(default_factory=list)
+    allowed_hosts: list[str] = field(
+        default_factory=lambda: ["clappia.com", "app.vezapp.com"]
+    )
+    chrome_profile: str = "Profile 2"
+    command_timeout: int = 60
+    max_runtime_seconds: int = 900
+    web_host: str = "127.0.0.1"
+    web_port: int = 8765
+    web_token: str = ""
+
+    def resolved_roots(self, fallback_dir: Path | None = None) -> list[Path]:
+        """Return resolved allowed root paths, defaulting to cwd."""
+        if self.allowed_roots:
+            return [Path(p).expanduser().resolve() for p in self.allowed_roots]
+        return [(fallback_dir or Path.cwd()).expanduser().resolve()]
+
+    def to_safe_dict(self) -> dict[str, Any]:
+        """Return config dictionary with secrets redacted."""
+        data = asdict(self)
+        if data.get("web_token"):
+            data["web_token"] = "***redacted***"
+        return data
+
+
+_INT_FIELDS = {
+    "max_tokens",
+    "reasoning_budget",
+    "max_steps",
+    "max_tool_chars",
+    "keep_full_tool_results",
+    "rpm_limit",
+    "command_timeout",
+    "max_runtime_seconds",
+    "web_port",
+}
+_FLOAT_FIELDS = {"temperature", "top_p", "min_request_gap"}
+_BOOL_FIELDS = {"enable_thinking"}
+_LIST_FIELDS = {"allowed_roots", "allowed_hosts"}
+_SETTABLE_FIELDS = set(NemoConfig.__dataclass_fields__.keys()) - {"web_token"}
+
+
+def _parse_bool(value: str) -> bool:
+    lowered = value.strip().lower()
+    if lowered in {"1", "true", "yes", "on"}:
+        return True
+    if lowered in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"Invalid boolean value: {value!r}")
+
+
+def load_config(config_path: Path | None = None) -> NemoConfig:
+    """Load configuration from config.toml and apply environment overrides."""
+    path = config_path or get_config_path()
+    data: dict[str, Any] = {}
+    if path.exists():
+        with path.open("rb") as f:
+            raw = tomllib.load(f)
+        if isinstance(raw, dict):
+            data.update(raw)
+
+    cfg = NemoConfig()
+    for key, val in data.items():
+        if hasattr(cfg, key):
+            setattr(cfg, key, val)
+
+    # Environment overrides
+    if env_model := (os.environ.get("NEMO_MODEL") or os.environ.get("NVIDIA_MODEL")):
+        cfg.model = env_model.strip()
+    if env_url := os.environ.get("NEMO_BASE_URL"):
+        cfg.base_url = env_url.strip()
+    if env_mode := os.environ.get("NEMO_MODE"):
+        mode_val = env_mode.strip().lower()
+        if mode_val in {"readonly", "edit"}:
+            cfg.mode = mode_val
+    if "SHOW_THINKING" in os.environ:
+        cfg.enable_thinking = os.environ["SHOW_THINKING"].strip() == "1"
+    if env_budget := os.environ.get("REASONING_BUDGET"):
+        cfg.reasoning_budget = int(env_budget)
+    if env_tokens := os.environ.get("MAX_TOKENS"):
+        cfg.max_tokens = int(env_tokens)
+    if env_steps := os.environ.get("MAX_STEPS"):
+        cfg.max_steps = int(env_steps)
+    if env_chars := os.environ.get("MAX_TOOL_CHARS"):
+        cfg.max_tool_chars = int(env_chars)
+    if env_profile := (os.environ.get("NEMO_CHROME_PROFILE") or os.environ.get("PW_PROFILE")):
+        cfg.chrome_profile = env_profile.strip()
+    if env_hosts := os.environ.get("ALLOWED_HOSTS"):
+        cfg.allowed_hosts = [
+            h.strip().lower() for h in env_hosts.split(",") if h.strip()
+        ]
+
+    if cfg.mode not in {"readonly", "edit"}:
+        raise ValueError(f"Invalid mode {cfg.mode!r}; expected 'readonly' or 'edit'.")
+    return cfg
+
+
+def _format_toml_value(val: Any) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, (int, float)):
+        return repr(val)
+    if isinstance(val, str):
+        escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    if isinstance(val, list):
+        items = ", ".join(_format_toml_value(str(item)) for item in val)
+        return f"[{items}]"
+    raise TypeError(f"Unsupported TOML value type: {type(val).__name__}")
+
+
+def save_config(cfg: NemoConfig, config_path: Path | None = None) -> Path:
+    """Persist configuration to config.toml."""
+    path = config_path or get_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["# Nemo configuration file", ""]
+    for key, val in asdict(cfg).items():
+        lines.append(f"{key} = {_format_toml_value(val)}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def set_config_value(
+    key: str, raw_value: str, config_path: Path | None = None
+) -> NemoConfig:
+    """Update one config key from CLI input and persist config.toml."""
+    if key not in _SETTABLE_FIELDS:
+        valid = ", ".join(sorted(_SETTABLE_FIELDS))
+        raise ValueError(f"Unknown or non-settable config key {key!r}. Valid: {valid}")
+
+    cfg = load_config(config_path)
+    if key in _INT_FIELDS:
+        parsed: Any = int(raw_value)
+    elif key in _FLOAT_FIELDS:
+        parsed = float(raw_value)
+    elif key in _BOOL_FIELDS:
+        parsed = _parse_bool(raw_value)
+    elif key in _LIST_FIELDS:
+        parsed = [item.strip() for item in raw_value.split(",") if item.strip()]
+    else:
+        parsed = raw_value.strip()
+
+    if key == "mode" and parsed not in {"readonly", "edit"}:
+        raise ValueError("mode must be 'readonly' or 'edit'")
+    if key == "rpm_limit" and parsed <= 0:
+        raise ValueError("rpm_limit must be positive")
+    if key == "max_steps" and parsed <= 0:
+        raise ValueError("max_steps must be positive")
+
+    setattr(cfg, key, parsed)
+    save_config(cfg, config_path)
+    return cfg
+
+
+def get_api_key() -> str | None:
+    """Read NVIDIA API key from NVIDIA_API_KEY env var or Windows Credential Manager."""
+    env_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    try:
+        stored = keyring.get_password(KEYRING_SERVICE, KEYRING_USERNAME)
+    except Exception:
+        return None
+    return stored.strip() if stored and stored.strip() else None
+
+
+def get_api_key_source() -> str | None:
+    """Return where the active API key comes from ('env', 'keyring', or None)."""
+    if os.environ.get("NVIDIA_API_KEY", "").strip():
+        return "env"
+    try:
+        stored = keyring.get_password(KEYRING_SERVICE, KEYRING_USERNAME)
+    except Exception:
+        return None
+    if stored and stored.strip():
+        return "keyring"
+    return None
+
+
+def save_api_key(api_key: str) -> None:
+    """Store the NVIDIA API key in Windows Credential Manager."""
+    cleaned = api_key.strip()
+    if not cleaned:
+        raise ValueError("API key cannot be empty.")
+    keyring.set_password(KEYRING_SERVICE, KEYRING_USERNAME, cleaned)
+
+
+def delete_api_key() -> bool:
+    """Remove the NVIDIA API key from Windows Credential Manager."""
+    try:
+        keyring.delete_password(KEYRING_SERVICE, KEYRING_USERNAME)
+        return True
+    except PasswordDeleteError:
+        return False

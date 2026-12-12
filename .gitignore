@@ -1,0 +1,31 @@
+# Python / venv
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Secrets & environment
+.env
+.env.*
+*.pem
+*.key
+
+# Logs, local state & runtime data
+*.log
+*.jsonl
+*.db
+*.sqlite
+*.sqlite3
+logs/
+.playwright-mcp/
+
+# OS / Editor
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
