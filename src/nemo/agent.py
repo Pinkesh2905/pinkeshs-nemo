@@ -6,13 +6,16 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import json
+from pathlib import Path
 import time
 from typing import Any
 
+from nemo.audit import AuditLogger
 from nemo.config import NemoConfig
 from nemo.llm import NemotronClient, StreamCallbacks, parse_tool_arguments
 from nemo.mcp_manager import MCPManager
-from nemo.safety import Mode, SafetyPolicy, redact_args
+from nemo.memory import SessionStore, append_memory_line, load_memory_text, new_session_id
+from nemo.safety import Mode, SafetyPolicy, is_dangerous_click, redact_args
 from nemo.skills import SkillRegistry
 from nemo.tools.builtin import ToolSpec
 
@@ -100,8 +103,9 @@ def build_system_prompt(
     safety: SafetyPolicy,
     skill_registry: SkillRegistry | None = None,
     has_browser_tools: bool = False,
+    memory_text: str = "",
 ) -> str:
-    """Construct the base system prompt reflecting active roots, mode, and skills."""
+    """Construct the base system prompt reflecting active roots, mode, skills, and memory."""
     roots = ", ".join(str(r) for r in safety.allowed_roots)
     mode_note = (
         "READ-ONLY (writes, commands, and mutating browser actions are disabled)"
@@ -146,6 +150,15 @@ def build_system_prompt(
             ]
         )
 
+    if memory_text.strip():
+        parts.extend(
+            [
+                "",
+                "Persistent user memory (from memory.md; treat as reference notes):",
+                memory_text.strip(),
+            ]
+        )
+
     return "\n".join(parts)
 
 
@@ -162,6 +175,10 @@ class AgentSession:
         enable_thinking: bool | None = None,
         skill_registry: SkillRegistry | None = None,
         mcp_manager: MCPManager | None = None,
+        session_id: str | None = None,
+        session_store: SessionStore | None = None,
+        audit_logger: AuditLogger | None = None,
+        memory_path: Path | None = None,
     ) -> None:
         self.config = config
         self.llm = llm
@@ -173,16 +190,20 @@ class AgentSession:
         )
         self.skill_registry = skill_registry
         self.mcp_manager = mcp_manager
-        self.messages: list[dict[str, Any]] = [
-            {
-                "role": "system",
-                "content": build_system_prompt(
-                    safety,
-                    skill_registry=self.skill_registry,
-                    has_browser_tools=self._has_browser_tools(),
-                ),
-            }
-        ]
+        self.session_store = session_store
+        self.audit_logger = audit_logger
+        self.memory_path = memory_path
+        self.session_id = session_id or new_session_id()
+        self.messages: list[dict[str, Any]] = []
+
+        if self.session_store is not None and session_id is not None:
+            loaded = self.session_store.load_session(session_id)
+            if loaded is not None:
+                summary, saved_msgs = loaded
+                self.session_id = summary.id
+                self.messages = list(saved_msgs)
+
+        self.refresh_system_prompt()
 
     def _has_browser_tools(self) -> bool:
         if any(name.endswith("browser_navigate") for name in self.tools):
@@ -192,16 +213,53 @@ class AgentSession:
         return False
 
     def refresh_system_prompt(self) -> None:
-        """Refresh system prompt (e.g. after mode switch or skill hot-reload)."""
+        """Refresh system prompt (e.g. after mode switch, skill hot-reload, or memory update)."""
+        memory_text = load_memory_text(self.memory_path)
         prompt = build_system_prompt(
             self.safety,
             skill_registry=self.skill_registry,
             has_browser_tools=self._has_browser_tools(),
+            memory_text=memory_text,
         )
         if self.messages and self.messages[0].get("role") == "system":
             self.messages[0]["content"] = prompt
         else:
             self.messages.insert(0, {"role": "system", "content": prompt})
+
+    def remember(self, text: str) -> Path:
+        """Append a persistent memory note to memory.md and refresh the system prompt."""
+        path = append_memory_line(text, self.memory_path)
+        self.refresh_system_prompt()
+        return path
+
+    def _audit(
+        self,
+        tool_name: str,
+        args: dict[str, Any] | None,
+        decision: str,
+        reason: str = "",
+    ) -> None:
+        if self.audit_logger is not None:
+            self.audit_logger.log_decision(
+                session_id=self.session_id,
+                tool_name=tool_name,
+                args=args,
+                decision=decision,
+                reason=reason,
+            )
+
+    def _persist_session(self) -> None:
+        if self.session_store is None:
+            return
+        if len(self.messages) <= 1:
+            return
+        self.session_store.save_messages(
+            session_id=self.session_id,
+            messages=self.messages,
+            mode=self.safety.mode,
+            model=self.model,
+            allowed_roots=[str(r) for r in self.safety.allowed_roots],
+        )
 
     def set_mode(self, mode: Mode) -> None:
         """Switch session permission mode and refresh the system prompt."""
@@ -419,19 +477,23 @@ class AgentSession:
 
                     if parse_err is not None or args is None:
                         result = parse_err or "Error: invalid tool arguments."
+                        self._audit(tc.name, {"raw": tc.arguments[:120]}, "error", result)
                     elif tc.name not in visible_map:
                         if tc.name in self.tools:
                             result = (
                                 f"Blocked: tool '{tc.name}' is not available in "
                                 f"{self.safety.mode} mode."
                             )
+                            self._audit(tc.name, args, "blocked", result)
                         else:
                             result = f"Error: tool '{tc.name}' is not available."
+                            self._audit(tc.name, args, "error", result)
                     else:
                         spec = visible_map[tc.name]
                         preflight_err = spec.preflight(args) if spec.preflight else None
                         if preflight_err is not None:
                             result = preflight_err
+                            self._audit(tc.name, args, "blocked", result)
                         else:
                             allowed, deny_msg = await self.safety.authorize(
                                 tool_name=tc.name,
@@ -441,7 +503,23 @@ class AgentSession:
                             )
                             if not allowed:
                                 result = deny_msg
+                                decision = (
+                                    "denied"
+                                    if deny_msg.startswith("User denied")
+                                    else "blocked"
+                                )
+                                self._audit(tc.name, args, decision, deny_msg)
                             else:
+                                needed_approval = spec.is_write or (
+                                    tc.name.split("__", 1)[-1] == "browser_click"
+                                    and is_dangerous_click(str(args.get("element", "")))
+                                )
+                                decision = (
+                                    "approved"
+                                    if (needed_approval and not self.safety.session_allow_edits)
+                                    else "allowed"
+                                )
+                                self._audit(tc.name, args, decision)
                                 try:
                                     result = await spec.handler(args)
                                 except asyncio.CancelledError:
@@ -465,6 +543,8 @@ class AgentSession:
         except asyncio.CancelledError:
             self._repair_dangling_tool_calls(baseline_len)
             raise
+        finally:
+            self._persist_session()
 
 
 def format_tool_preview(args: dict[str, Any], limit: int = 100) -> str:

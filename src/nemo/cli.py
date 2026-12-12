@@ -15,6 +15,7 @@ from typing import Any
 
 from nemo import __version__
 from nemo.agent import AgentCallbacks, AgentSession, format_tool_preview
+from nemo.audit import AuditLogger, get_audit_log_path
 from nemo.config import (
     NemoConfig,
     delete_api_key,
@@ -29,6 +30,12 @@ from nemo.config import (
 from nemo.doctor import run_doctor
 from nemo.llm import NemotronClient
 from nemo.mcp_manager import MCPManager
+from nemo.memory import (
+    SessionStore,
+    get_db_path,
+    get_memory_md_path,
+    load_memory_text,
+)
 from nemo.ratelimit import get_shared_limiter
 from nemo.safety import ApprovalRequest, SafetyPolicy
 from nemo.skills import SkillRegistry, build_load_skill_tool
@@ -157,6 +164,18 @@ def _build_parser() -> argparse.ArgumentParser:
     skills_show = skills_sub.add_parser("show", help="Print the full content of a skill.")
     skills_show.add_argument("name", help="Skill name.")
 
+    sess_p = sub.add_parser("sessions", parents=[common], help="List, resume, search, or purge saved sessions.")
+    sess_sub = sess_p.add_subparsers(dest="sessions_action")
+    sess_sub.add_parser("list", help="List recent saved sessions.")
+    sess_resume = sess_sub.add_parser("resume", parents=[common], help="Resume a saved session in interactive chat.")
+    sess_resume.add_argument("session_id", help="Session ID or unique prefix.")
+    sess_search = sess_sub.add_parser("search", help="Search saved sessions by text.")
+    sess_search.add_argument("query", help="Search substring.")
+    sess_delete = sess_sub.add_parser("delete", help="Delete one saved session.")
+    sess_delete.add_argument("session_id", help="Session ID or unique prefix.")
+    sess_purge = sess_sub.add_parser("purge", help="Delete ALL saved sessions from nemo.db.")
+    sess_purge.add_argument("--yes", action="store_true", help="Skip confirmation prompt.")
+
     return parser
 
 
@@ -172,8 +191,28 @@ def _make_cli_approver(style: ConsoleStyle):
     return approve
 
 
-def _make_session(args: argparse.Namespace, style: ConsoleStyle) -> AgentSession:
+def _make_session(
+    args: argparse.Namespace,
+    style: ConsoleStyle,
+    resume_session_id: str | None = None,
+) -> AgentSession:
     cfg: NemoConfig = load_config()
+    store = SessionStore(get_db_path())
+    audit = AuditLogger(get_audit_log_path())
+    memory_path = get_memory_md_path()
+
+    if resume_session_id is not None:
+        loaded = store.load_session(resume_session_id)
+        if loaded is None:
+            raise RuntimeError(f"Session {resume_session_id!r} not found.")
+        summary, _ = loaded
+        if summary.mode in {"readonly", "edit"} and not hasattr(args, "mode"):
+            cfg.mode = summary.mode
+        if summary.model and not hasattr(args, "model"):
+            cfg.model = summary.model
+        if summary.allowed_roots and not hasattr(args, "dir"):
+            cfg.allowed_roots = summary.allowed_roots
+
     if getattr(args, "model", None):
         cfg.model = args.model
     if getattr(args, "mode", None):
@@ -220,6 +259,10 @@ def _make_session(args: argparse.Namespace, style: ConsoleStyle) -> AgentSession
         enable_thinking=cfg.enable_thinking,
         skill_registry=skill_registry,
         mcp_manager=mcp_manager,
+        session_id=resume_session_id,
+        session_store=store,
+        audit_logger=audit,
+        memory_path=memory_path,
     )
 
 
@@ -294,16 +337,34 @@ def _make_callbacks(style: ConsoleStyle, show_thinking: bool) -> AgentCallbacks:
     )
 
 
-async def _run_interactive(session: AgentSession, style: ConsoleStyle) -> int:
+async def _run_interactive(
+    session: AgentSession, style: ConsoleStyle, resumed: bool = False
+) -> int:
     roots_str = ", ".join(str(r) for r in session.safety.allowed_roots)
     print(style.bold(f"Nemo v{__version__}"))
+    print(style.dim(f"Session: {session.session_id}" + (" (resumed)" if resumed else "")))
     print(style.dim(f"Model:   {session.model}"))
     print(style.dim(f"Mode:    {session.safety.mode}"))
     print(style.dim(f"Roots:   {roots_str}"))
     if session.mcp_manager and session.mcp_manager.enabled_servers:
         names = ", ".join(s.name for s in session.mcp_manager.enabled_servers)
         print(style.dim(f"MCP:     {names} (starts lazily on first message)"))
-    print(style.dim("Commands: /mode readonly|edit, /skills, /clear, /help, exit\n"))
+    print(
+        style.dim(
+            "Commands: /mode readonly|edit, /remember <text>, /memory, /skills, /clear, /help, exit\n"
+        )
+    )
+    if resumed and len(session.messages) > 1:
+        recent = [
+            m for m in session.messages[1:] if m.get("role") in {"user", "assistant"}
+        ][-4:]
+        if recent:
+            print(style.dim("--- Recent messages ---"))
+            for m in recent:
+                snippet = str(m.get("content") or "").strip().replace("\n", " ")[:120]
+                if snippet:
+                    print(style.dim(f"  {m['role']}: {snippet}"))
+            print(style.dim("-----------------------\n"))
 
     try:
         while True:
@@ -321,10 +382,24 @@ async def _run_interactive(session: AgentSession, style: ConsoleStyle) -> int:
                 print(
                     "Commands:\n"
                     "  /mode readonly|edit  Switch permission mode\n"
+                    "  /remember <text>     Append a note to memory.md\n"
+                    "  /memory              Show memory.md contents\n"
                     "  /skills              List loaded skills\n"
                     "  /clear               Reset conversation history\n"
                     "  exit | quit          Exit Nemo\n"
                 )
+                continue
+            if prompt.startswith("/remember"):
+                note = prompt[len("/remember") :].strip()
+                if not note:
+                    print(style.red("Usage: /remember <text>\n"))
+                    continue
+                mem_file = session.remember(note)
+                print(style.green(f"Saved to {mem_file}.\n"))
+                continue
+            if prompt == "/memory":
+                mem_text = load_memory_text(session.memory_path)
+                print((mem_text or "(memory.md is empty)") + "\n")
                 continue
             if prompt == "/skills":
                 if session.skill_registry:
@@ -488,6 +563,56 @@ def _cmd_skills(args: argparse.Namespace, style: ConsoleStyle) -> int:
     return 1
 
 
+def _cmd_sessions(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    store = SessionStore(get_db_path())
+    action = getattr(args, "sessions_action", None) or "list"
+    if action == "list":
+        rows = store.list_sessions()
+        if not rows:
+            print("No saved sessions.")
+            return 0
+        for s in rows:
+            print(f"{style.cyan(s.id)}  [{s.mode}]  ({s.message_count} msgs)  {s.title}")
+            print(style.dim(f"  updated: {s.updated_at}  model: {s.model}"))
+        return 0
+    if action == "search":
+        rows = store.search_sessions(args.query)
+        if not rows:
+            print(f"No sessions matching {args.query!r}.")
+            return 0
+        for s in rows:
+            print(f"{style.cyan(s.id)}  [{s.mode}]  {s.title}")
+        return 0
+    if action == "delete":
+        try:
+            deleted = store.delete_session(args.session_id)
+        except Exception as exc:
+            print(style.red(f"Error: {exc}"))
+            return 1
+        if deleted:
+            print(style.green(f"Deleted session {args.session_id}."))
+            return 0
+        print(style.red(f"Session {args.session_id!r} not found."))
+        return 1
+    if action == "purge":
+        if not getattr(args, "yes", False):
+            ans = input("Delete ALL saved sessions from nemo.db? [y/N] ").strip().lower()
+            if ans != "y":
+                print("Cancelled.")
+                return 0
+        count = store.purge_sessions()
+        print(style.green(f"Purged {count} session(s) from {store.db_path}."))
+        return 0
+    if action == "resume":
+        try:
+            session = _make_session(args, style, resume_session_id=args.session_id)
+        except Exception as exc:
+            print(style.red(f"Error: {exc}"))
+            return 1
+        return asyncio.run(_run_interactive(session, style, resumed=True))
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the `nemo` CLI."""
     _configure_utf8_streams()
@@ -504,6 +629,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_config(args, style)
     if cmd == "skills":
         return _cmd_skills(args, style)
+    if cmd == "sessions":
+        return _cmd_sessions(args, style)
     if cmd == "doctor":
         return asyncio.run(
             _cmd_doctor(
