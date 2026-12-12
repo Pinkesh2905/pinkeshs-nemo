@@ -297,7 +297,12 @@
 
   function sendPrompt(text) {
     const cleaned = text.trim();
-    if (!cleaned || isRunning || !ws) return;
+    if (!cleaned || isRunning) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setStatus("Not connected to Nemo server. Reconnecting...");
+      connectWs();
+      return;
+    }
     if (cleaned.startsWith("/remember ")) {
       const note = cleaned.slice("/remember ".length).trim();
       if (note) {

@@ -84,7 +84,7 @@ def _check_python() -> DoctorCheck:
 
 
 def _check_packages() -> DoctorCheck:
-    required = ["openai", "mcp", "fastapi", "uvicorn", "keyring", "pytest"]
+    required = ["openai", "mcp", "fastapi", "uvicorn", "websockets", "keyring", "pytest"]
     missing: list[str] = []
     versions: list[str] = []
     for pkg in required:
