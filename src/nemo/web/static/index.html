@@ -8,7 +8,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Slim Icon Rail -->
+    <!-- Slim Left Icon Rail -->
     <nav class="icon-rail" aria-label="Workspace navigation">
       <div class="rail-top">
         <button id="rail-brand-btn" class="rail-orb-btn" title="Pinkesh's Nemo">
@@ -37,12 +37,12 @@
     <!-- Collapsible Side Drawer -->
     <aside id="side-drawer" class="side-drawer">
       <div class="drawer-header">
-        <span class="drawer-title" id="drawer-title">Pinkesh's Nemo</span>
+        <span class="drawer-title">Pinkesh's Nemo</span>
         <button id="drawer-close-btn" class="icon-close" title="Collapse panel">×</button>
       </div>
 
       <div id="pane-sessions" class="drawer-pane">
-        <div class="section-label">Recent Sessions</div>
+        <div class="section-label">Chats</div>
         <ul id="session-list" class="session-list"></ul>
       </div>
 
@@ -57,7 +57,7 @@
 
       <div id="pane-audit" class="drawer-pane hidden">
         <div class="drawer-pane-head">
-          <span class="section-label">Recent Audit Log</span>
+          <span class="section-label">Audit Log</span>
           <button id="refresh-audit-btn" class="btn-link" type="button">Refresh</button>
         </div>
         <ul id="audit-list" class="audit-list"></ul>
@@ -66,8 +66,6 @@
 
     <!-- Main Workspace -->
     <main class="main-pane">
-      <div class="ambient-glow" aria-hidden="true"></div>
-
       <header class="topbar">
         <div class="brand-heading">
           <span class="brand-name">Pinkesh's Nemo</span>
@@ -78,6 +76,15 @@
           <label class="pill-select">
             <span>Model</span>
             <select id="model-select"></select>
+          </label>
+          <label class="pill-select" title="Controls reasoning depth and response speed">
+            <span>Thinking</span>
+            <select id="thinking-select">
+              <option value="fast">Fast (512)</option>
+              <option value="balanced" selected>Balanced (1024)</option>
+              <option value="deep">Deep (4096)</option>
+              <option value="off">Off</option>
+            </select>
           </label>
           <label class="pill-select">
             <span>Mode</span>
@@ -118,7 +125,7 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
               </span>
               <span class="quick-title">Audit Workflow Logs</span>
-              <span class="quick-desc">Check Vezapp &amp; Clappia errors safely in read-only mode.</span>
+              <span class="quick-desc">Inspect Vezapp &amp; Clappia errors safely in read-only mode.</span>
             </button>
 
             <button
@@ -130,7 +137,7 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               </span>
               <span class="quick-title">Inspect Workspace Files</span>
-              <span class="quick-desc">Browse, read, and verify files inside allowed folders.</span>
+              <span class="quick-desc">Browse, read, and summarize files inside allowed folders.</span>
             </button>
 
             <button
@@ -157,7 +164,7 @@
           <textarea
             id="chat-input"
             rows="2"
-            placeholder="Ask anything"
+            placeholder="How can Nemo help you today?"
           ></textarea>
           <div class="composer-footer">
             <div class="composer-tools">
@@ -166,7 +173,10 @@
               </button>
               <button id="tools-mode-btn" type="button" class="tool-chip" title="Toggle readonly / edit mode">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
-                <span id="composer-mode-label">Tools: readonly</span>
+                <span id="composer-mode-label">Mode: readonly</span>
+              </button>
+              <button id="composer-thinking-btn" type="button" class="tool-chip" title="Cycle thinking speed">
+                <span id="composer-thinking-label">Thinking: Balanced</span>
               </button>
             </div>
             <button id="send-btn" type="submit" class="send-orb-btn" title="Send message">

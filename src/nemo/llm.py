@@ -164,6 +164,7 @@ class NemotronClient:
         tools: list[dict[str, Any]] | None = None,
         model: str | None = None,
         enable_thinking: bool | None = None,
+        reasoning_budget: int | None = None,
         callbacks: StreamCallbacks | None = None,
         max_retries: int = 4,
     ) -> LLMResponse:
@@ -174,9 +175,16 @@ class NemotronClient:
             if enable_thinking is None
             else enable_thinking
         )
+        budget = (
+            self.config.reasoning_budget
+            if reasoning_budget is None
+            else max(0, int(reasoning_budget))
+        )
+        if budget == 0:
+            thinking = False
         extra_body: dict[str, Any] = {
             "chat_template_kwargs": {"enable_thinking": thinking},
-            "reasoning_budget": self.config.reasoning_budget if thinking else 0,
+            "reasoning_budget": budget if thinking else 0,
         }
 
         kwargs: dict[str, Any] = {

@@ -13,9 +13,12 @@
   const auditListEl = qs("audit-list");
   const refreshAuditBtn = qs("refresh-audit-btn");
   const modelSelect = qs("model-select");
+  const thinkingSelect = qs("thinking-select");
   const modeSelect = qs("mode-select");
   const composerModeLabel = qs("composer-mode-label");
+  const composerThinkingLabel = qs("composer-thinking-label");
   const toolsModeBtn = qs("tools-mode-btn");
+  const composerThinkingBtn = qs("composer-thinking-btn");
   const quickRememberBtn = qs("quick-remember-btn");
   const rootsPill = qs("roots-pill");
   const stepPill = qs("step-pill");
@@ -41,15 +44,25 @@
   const approveBtn = qs("approve-btn");
   const denyBtn = qs("deny-btn");
 
+  const THINKING_LABELS = {
+    fast: "Fast",
+    balanced: "Balanced",
+    deep: "Deep",
+    off: "Off",
+  };
+  const THINKING_ORDER = ["fast", "balanced", "deep", "off"];
+
   let ws = null;
   let currentSessionId = null;
   let activeTurn = null;
   let pendingApprovalId = null;
   let isRunning = false;
+  let renderTimer = null;
+  let rafScheduled = false;
+  let lastMarkdownRenderAt = 0;
 
   function syncHeroVisibility() {
-    const hasMessages = chatLog.children.length > 0;
-    heroWelcome.classList.toggle("hidden", hasMessages);
+    heroWelcome.classList.toggle("hidden", chatLog.children.length > 0);
   }
 
   function switchDrawerTab(tabName) {
@@ -90,7 +103,13 @@
 
   function syncModeLabels(mode) {
     modeSelect.value = mode;
-    composerModeLabel.textContent = `Tools: ${mode}`;
+    composerModeLabel.textContent = `Mode: ${mode}`;
+  }
+
+  function syncThinkingLabels(level) {
+    if (!THINKING_LABELS[level]) return;
+    thinkingSelect.value = level;
+    composerThinkingLabel.textContent = `Thinking: ${THINKING_LABELS[level]}`;
   }
 
   function setRunning(running) {
@@ -100,23 +119,22 @@
     stopBtn.classList.toggle("hidden", !running);
   }
 
-  function scrollToBottom() {
-    stageScroll.scrollTop = stageScroll.scrollHeight;
+  function scrollToBottomIfNear() {
+    const distance =
+      stageScroll.scrollHeight - stageScroll.scrollTop - stageScroll.clientHeight;
+    if (distance < 180) {
+      stageScroll.scrollTop = stageScroll.scrollHeight;
+    }
   }
 
-  function appendUserMessage(text) {
-    const card = document.createElement("div");
-    card.className = "msg user";
-    const role = document.createElement("div");
-    role.className = "msg-role";
-    role.textContent = "Pinkesh";
-    const body = document.createElement("div");
-    body.className = "msg-content";
-    body.textContent = text;
-    card.append(role, body);
-    chatLog.appendChild(card);
-    syncHeroVisibility();
-    scrollToBottom();
+  function copyWithFeedback(btn, text) {
+    navigator.clipboard?.writeText(text).then(() => {
+      const prev = btn.textContent;
+      btn.textContent = "Copied";
+      setTimeout(() => {
+        btn.textContent = prev;
+      }, 1200);
+    });
   }
 
   function createInlineFragment(text) {
@@ -150,8 +168,8 @@
     while (i < lines.length) {
       const line = lines[i];
 
-      // Fenced code block
       if (line.trim().startsWith("```")) {
+        const lang = line.trim().slice(3).trim() || "text";
         const codeLines = [];
         i++;
         while (i < lines.length && !lines[i].trim().startsWith("```")) {
@@ -159,15 +177,28 @@
           i++;
         }
         i++;
+        const rawCode = codeLines.join("\n");
+        const block = document.createElement("div");
+        block.className = "code-block";
+        const head = document.createElement("div");
+        head.className = "code-block-head";
+        const langEl = document.createElement("span");
+        langEl.textContent = lang;
+        const cp = document.createElement("button");
+        cp.type = "button";
+        cp.className = "copy-btn";
+        cp.textContent = "Copy";
+        cp.addEventListener("click", () => copyWithFeedback(cp, rawCode));
+        head.append(langEl, cp);
         const pre = document.createElement("pre");
         const code = document.createElement("code");
-        code.textContent = codeLines.join("\n");
+        code.textContent = rawCode;
         pre.appendChild(code);
-        container.appendChild(pre);
+        block.append(head, pre);
+        container.appendChild(block);
         continue;
       }
 
-      // Markdown table
       if (
         line.trim().startsWith("|") &&
         i + 1 < lines.length &&
@@ -182,7 +213,7 @@
             .map((c) => c.trim());
 
         const headers = parseRow(line);
-        i += 2; // skip header & separator
+        i += 2;
         const table = document.createElement("table");
         const thead = document.createElement("thead");
         const htr = document.createElement("tr");
@@ -211,7 +242,6 @@
         continue;
       }
 
-      // Bullet list
       if (/^\s*[-*]\s+/.test(line)) {
         const ul = document.createElement("ul");
         while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
@@ -224,7 +254,6 @@
         continue;
       }
 
-      // Headings
       const hMatch = line.match(/^(#{1,3})\s+(.*)$/);
       if (hMatch) {
         const h = document.createElement(`h${hMatch[1].length}`);
@@ -260,61 +289,134 @@
     }
   }
 
+  function flushTurnRender(forceFullMarkdown = false) {
+    rafScheduled = false;
+    if (renderTimer) {
+      clearTimeout(renderTimer);
+      renderTimer = null;
+    }
+    if (!activeTurn) return;
+
+    if (activeTurn.dirtyReasoning) {
+      activeTurn.reasoningDetails.classList.remove("hidden");
+      activeTurn.reasoningText.textContent = activeTurn.rawReasoning;
+      activeTurn.dirtyReasoning = false;
+    }
+
+    if (activeTurn.dirtyContent) {
+      const now = performance.now();
+      if (forceFullMarkdown || now - lastMarkdownRenderAt >= 160) {
+        renderMarkdownInto(activeTurn.content, activeTurn.rawContent);
+        lastMarkdownRenderAt = now;
+        activeTurn.dirtyContent = false;
+      } else if (!renderTimer) {
+        renderTimer = setTimeout(() => flushTurnRender(true), 160);
+      }
+    }
+
+    scrollToBottomIfNear();
+  }
+
+  function scheduleTurnRender() {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    requestAnimationFrame(() => flushTurnRender(false));
+  }
+
+  function appendUserMessage(text) {
+    const bubble = document.createElement("div");
+    bubble.className = "msg-user";
+    bubble.textContent = text;
+    chatLog.appendChild(bubble);
+    syncHeroVisibility();
+    stageScroll.scrollTop = stageScroll.scrollHeight;
+  }
+
   function createAssistantTurn() {
-    const card = document.createElement("div");
-    card.className = "msg assistant";
-    const role = document.createElement("div");
-    role.className = "msg-role";
-    role.textContent = "Nemo";
+    const row = document.createElement("div");
+    row.className = "msg-assistant";
 
-    const activityBox = document.createElement("details");
-    activityBox.className = "activity-box";
-    const activitySummary = document.createElement("summary");
-    activitySummary.className = "activity-summary";
-    const activityDot = document.createElement("span");
-    activityDot.className = "activity-dot running";
-    const activityLabel = document.createElement("span");
-    activityLabel.textContent = "Starting...";
-    activitySummary.append(activityDot, activityLabel);
+    const avatar = document.createElement("div");
+    avatar.className = "assistant-avatar";
+    avatar.textContent = "N";
 
-    const activityBody = document.createElement("div");
-    activityBody.className = "activity-body";
+    const body = document.createElement("div");
+    body.className = "assistant-body";
+
+    const head = document.createElement("div");
+    head.className = "assistant-head";
+    const nameEl = document.createElement("span");
+    nameEl.className = "assistant-name";
+    nameEl.textContent = "Nemo";
+    const copyAnswerBtn = document.createElement("button");
+    copyAnswerBtn.type = "button";
+    copyAnswerBtn.className = "copy-btn";
+    copyAnswerBtn.textContent = "Copy";
+    head.append(nameEl, copyAnswerBtn);
+
+    const traceBox = document.createElement("details");
+    traceBox.className = "trace-box";
+    const traceSummary = document.createElement("summary");
+    traceSummary.className = "trace-summary";
+    const traceLeft = document.createElement("span");
+    traceLeft.className = "trace-left";
+    const traceDot = document.createElement("span");
+    traceDot.className = "trace-dot running";
+    const traceLabel = document.createElement("span");
+    traceLabel.textContent = "Starting...";
+    traceLeft.append(traceDot, traceLabel);
+    const traceChevron = document.createElement("span");
+    traceChevron.className = "trace-chevron";
+    traceChevron.textContent = "Details";
+    traceSummary.append(traceLeft, traceChevron);
+
+    const traceBody = document.createElement("div");
+    traceBody.className = "trace-body";
 
     const reasoningDetails = document.createElement("details");
     reasoningDetails.className = "reasoning-box hidden";
-    const summary = document.createElement("summary");
-    summary.textContent = "Reasoning";
+    const rSummary = document.createElement("summary");
+    rSummary.textContent = "Thinking process";
     const reasoningText = document.createElement("div");
     reasoningText.className = "reasoning-text";
-    reasoningDetails.append(summary, reasoningText);
+    reasoningDetails.append(rSummary, reasoningText);
 
-    const toolList = document.createElement("div");
-    toolList.className = "tool-list";
+    const toolRows = document.createElement("div");
+    toolRows.className = "tool-rows";
 
-    activityBody.append(reasoningDetails, toolList);
-    activityBox.append(activitySummary, activityBody);
+    traceBody.append(reasoningDetails, toolRows);
+    traceBox.append(traceSummary, traceBody);
 
     const content = document.createElement("div");
     content.className = "msg-content";
 
-    card.append(role, activityBox, content);
-    chatLog.appendChild(card);
-    syncHeroVisibility();
-    scrollToBottom();
-
-    return {
-      card,
-      activityBox,
-      activityDot,
-      activityLabel,
+    const turn = {
+      row,
+      traceBox,
+      traceDot,
+      traceLabel,
       reasoningDetails,
       reasoningText,
-      toolList,
+      toolRows,
       content,
       rawContent: "",
+      rawReasoning: "",
+      dirtyContent: false,
+      dirtyReasoning: false,
       toolCards: [],
       startedAt: performance.now(),
     };
+
+    copyAnswerBtn.addEventListener("click", () =>
+      copyWithFeedback(copyAnswerBtn, turn.rawContent)
+    );
+
+    body.append(head, traceBox, content);
+    row.append(avatar, body);
+    chatLog.appendChild(row);
+    syncHeroVisibility();
+    stageScroll.scrollTop = stageScroll.scrollHeight;
+    return turn;
   }
 
   function renderSavedMessages(messages) {
@@ -325,32 +427,35 @@
         appendUserMessage(m.content || "");
       } else if (m.role === "assistant") {
         const turn = createAssistantTurn();
-        turn.activityDot.classList.remove("running");
+        turn.traceDot.classList.remove("running");
         turn.rawContent = m.content || "";
         renderMarkdownInto(turn.content, turn.rawContent);
         const toolCalls = m.tool_calls || [];
         if (toolCalls.length === 0) {
-          turn.activityBox.classList.add("hidden");
+          turn.traceBox.classList.add("hidden");
         } else {
-          turn.activityLabel.textContent = `Ran ${toolCalls.length} tool call(s) (click to inspect)`;
+          turn.traceLabel.textContent = `Ran ${toolCalls.length} tool call(s)`;
         }
         for (const tc of toolCalls) {
           const fn = tc.function || {};
           const tcCard = document.createElement("div");
-          tcCard.className = "tool-card";
+          tcCard.className = "tool-row";
           const hdr = document.createElement("div");
-          hdr.className = "tool-header";
-          hdr.textContent = fn.name || "tool";
+          hdr.className = "tool-row-head";
+          const nEl = document.createElement("span");
+          nEl.className = "tool-name";
+          nEl.textContent = fn.name || "tool";
+          hdr.appendChild(nEl);
           const argsEl = document.createElement("div");
           argsEl.className = "tool-args";
           argsEl.textContent = fn.arguments || "{}";
           tcCard.append(hdr, argsEl);
-          turn.toolList.appendChild(tcCard);
+          turn.toolRows.appendChild(tcCard);
         }
       }
     }
     syncHeroVisibility();
-    scrollToBottom();
+    stageScroll.scrollTop = stageScroll.scrollHeight;
   }
 
   async function refreshHealth() {
@@ -492,6 +597,7 @@
         text: cleaned,
         mode: modeSelect.value,
         model: modelSelect.value,
+        thinking: thinkingSelect.value,
       })
     );
   }
@@ -528,6 +634,7 @@
         currentSessionId = ev.session_id;
         populateModels(ev.model, ev.alt_model);
         syncModeLabels(ev.mode || "readonly");
+        syncThinkingLabels(ev.thinking || "balanced");
         stepPill.textContent = `Step 0/${ev.max_steps || 80}`;
         refreshHealth();
         refreshSessions();
@@ -542,48 +649,57 @@
       } else if (ev.type === "state") {
         if (ev.mode) syncModeLabels(ev.mode);
         if (ev.model) modelSelect.value = ev.model;
+        if (ev.thinking) syncThinkingLabels(ev.thinking);
       } else if (ev.type === "step") {
         stepPill.textContent = `Step ${ev.step}/${ev.max_steps}`;
         setStatus("");
         if (activeTurn) {
-          activeTurn.activityLabel.textContent = `Step ${ev.step}/${ev.max_steps} • Thinking...`;
+          activeTurn.traceLabel.textContent = `Step ${ev.step}/${ev.max_steps} • Thinking...`;
         }
       } else if (ev.type === "reasoning") {
         if (!activeTurn) activeTurn = createAssistantTurn();
-        activeTurn.reasoningDetails.classList.remove("hidden");
-        activeTurn.reasoningText.textContent += ev.delta || "";
-        scrollToBottom();
+        activeTurn.rawReasoning += ev.delta || "";
+        activeTurn.dirtyReasoning = true;
+        scheduleTurnRender();
       } else if (ev.type === "content") {
         if (!activeTurn) activeTurn = createAssistantTurn();
         activeTurn.rawContent += ev.delta || "";
-        renderMarkdownInto(activeTurn.content, activeTurn.rawContent);
-        scrollToBottom();
+        activeTurn.dirtyContent = true;
+        scheduleTurnRender();
       } else if (ev.type === "tool_start") {
         if (!activeTurn) activeTurn = createAssistantTurn();
-        activeTurn.activityLabel.textContent = `Running ${ev.tool}... (${activeTurn.toolCards.length + 1})`;
-        const card = document.createElement("div");
-        card.className = "tool-card";
-        const hdr = document.createElement("div");
-        hdr.className = "tool-header";
-        hdr.textContent = `tool: ${ev.tool}`;
+        flushTurnRender(true);
+        activeTurn.traceLabel.textContent = `Running ${ev.tool}... (${activeTurn.toolCards.length + 1})`;
+        const row = document.createElement("div");
+        row.className = "tool-row";
+        const head = document.createElement("div");
+        head.className = "tool-row-head";
+        const nameEl = document.createElement("span");
+        nameEl.className = "tool-name";
+        nameEl.textContent = ev.tool;
+        const badgeEl = document.createElement("span");
+        badgeEl.className = "tool-badge";
+        badgeEl.textContent = "running...";
+        head.append(nameEl, badgeEl);
         const argsEl = document.createElement("div");
         argsEl.className = "tool-args";
         argsEl.textContent = JSON.stringify(ev.args || {});
         const resEl = document.createElement("div");
         resEl.className = "tool-result";
-        resEl.textContent = "running...";
-        card.append(hdr, argsEl, resEl);
-        activeTurn.toolList.appendChild(card);
-        activeTurn.toolCards.push({ name: ev.tool, card, resEl });
-        scrollToBottom();
+        row.append(head, argsEl, resEl);
+        activeTurn.toolRows.appendChild(row);
+        activeTurn.toolCards.push({ name: ev.tool, row, badgeEl, resEl });
+        scrollToBottomIfNear();
       } else if (ev.type === "tool_end") {
         if (activeTurn && activeTurn.toolCards.length) {
           const last = activeTurn.toolCards[activeTurn.toolCards.length - 1];
           const text = ev.result || "";
-          last.resEl.textContent = `(${ev.length || text.length} chars) ${text}`;
-          if (/^(Error|Blocked|User denied)/.test(text)) {
-            last.card.classList.add("error");
-          }
+          const isErr = /^(Error|Blocked|User denied)/.test(text);
+          last.badgeEl.textContent = isErr
+            ? "blocked"
+            : `done (${ev.length || text.length} chars)`;
+          last.resEl.textContent = text;
+          if (isErr) last.row.classList.add("error");
         }
       } else if (ev.type === "approval_request") {
         showApproval(ev);
@@ -592,20 +708,21 @@
       } else if (ev.type === "status") {
         setStatus(ev.message || "");
       } else if (ev.type === "turn_end") {
+        flushTurnRender(true);
         setRunning(false);
         if (activeTurn) {
-          activeTurn.activityDot.classList.remove("running");
+          activeTurn.traceDot.classList.remove("running");
           const secs = ((performance.now() - activeTurn.startedAt) / 1000).toFixed(1);
           const count = activeTurn.toolCards.length;
-          if (count === 0 && activeTurn.reasoningDetails.classList.contains("hidden")) {
-            activeTurn.activityBox.classList.add("hidden");
+          if (count === 0 && !activeTurn.rawReasoning) {
+            activeTurn.traceBox.classList.add("hidden");
           } else {
-            activeTurn.activityLabel.textContent =
+            activeTurn.traceLabel.textContent =
               count > 0
-                ? `Completed in ${secs}s • ${count} tool call(s) (click to inspect)`
-                : `Thought for ${secs}s (click to inspect)`;
+                ? `Worked ${secs}s • ${count} tool call(s)`
+                : `Thought for ${secs}s`;
           }
-          activeTurn.activityBox.open = false;
+          activeTurn.traceBox.open = false;
         }
         activeTurn = null;
         if (ev.stopped_reason && ev.stopped_reason !== "completed") {
@@ -615,10 +732,12 @@
         }
         refreshSessions();
       } else if (ev.type === "error") {
+        flushTurnRender(true);
         setRunning(false);
         if (activeTurn) {
-          activeTurn.activityDot.classList.remove("running");
-          activeTurn.activityLabel.textContent = "Failed";
+          activeTurn.traceDot.classList.remove("running");
+          activeTurn.traceDot.classList.add("error");
+          activeTurn.traceLabel.textContent = "Failed";
         }
         activeTurn = null;
         setStatus(`Error: ${ev.message}`);
@@ -657,6 +776,18 @@
     const next = modeSelect.value === "readonly" ? "edit" : "readonly";
     syncModeLabels(next);
     ws?.send(JSON.stringify({ type: "set_mode", mode: next }));
+  });
+
+  thinkingSelect.addEventListener("change", () => {
+    syncThinkingLabels(thinkingSelect.value);
+    ws?.send(JSON.stringify({ type: "set_thinking", level: thinkingSelect.value }));
+  });
+
+  composerThinkingBtn.addEventListener("click", () => {
+    const idx = THINKING_ORDER.indexOf(thinkingSelect.value);
+    const next = THINKING_ORDER[(idx + 1) % THINKING_ORDER.length];
+    syncThinkingLabels(next);
+    ws?.send(JSON.stringify({ type: "set_thinking", level: next }));
   });
 
   quickRememberBtn.addEventListener("click", () => {

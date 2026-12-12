@@ -55,6 +55,71 @@ from nemo.tools import build_builtin_tools
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 TOKEN_COOKIE_NAME = "nemo_token"
 
+THINKING_PRESETS: dict[str, tuple[bool, int]] = {
+    "off": (False, 0),
+    "fast": (True, 512),
+    "balanced": (True, 1024),
+    "deep": (True, 4096),
+}
+
+
+def _thinking_level_for_session(enable: bool, budget: int) -> str:
+    if not enable or budget <= 0:
+        return "off"
+    if budget <= 512:
+        return "fast"
+    if budget <= 1536:
+        return "balanced"
+    return "deep"
+
+
+class _StreamBatcher:
+    """Coalesces tiny token deltas into ~60ms WebSocket batches to keep browser UI snappy."""
+
+    def __init__(self, send_fn: Any, interval: float = 0.06) -> None:
+        self._send_fn = send_fn
+        self._interval = interval
+        self._reasoning: list[str] = []
+        self._content: list[str] = []
+        self._timer: asyncio.Task[None] | None = None
+        self._lock = asyncio.Lock()
+
+    async def _delayed_flush(self) -> None:
+        await asyncio.sleep(self._interval)
+        await self.flush()
+
+    def _ensure_timer(self) -> None:
+        if self._timer is None or self._timer.done():
+            self._timer = asyncio.create_task(self._delayed_flush())
+
+    async def push_reasoning(self, delta: str) -> None:
+        if not delta:
+            return
+        async with self._lock:
+            self._reasoning.append(delta)
+            self._ensure_timer()
+
+    async def push_content(self, delta: str) -> None:
+        if not delta:
+            return
+        async with self._lock:
+            self._content.append(delta)
+            self._ensure_timer()
+
+    async def flush(self) -> None:
+        async with self._lock:
+            if self._timer and not self._timer.done() and self._timer is not asyncio.current_task():
+                self._timer.cancel()
+            self._timer = None
+            r_text = "".join(self._reasoning)
+            c_text = "".join(self._content)
+            self._reasoning.clear()
+            self._content.clear()
+        if r_text:
+            await self._send_fn("reasoning", delta=r_text)
+        if c_text:
+            await self._send_fn("content", delta=c_text)
+
 
 def ensure_web_token(config_path: Path | None = None) -> tuple[NemoConfig, str]:
     """Load config and generate/persist a random web access token on first run."""
@@ -417,6 +482,9 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
         model=session.model,
         alt_model=deps.config.alt_model,
         max_steps=deps.config.max_steps,
+        thinking=_thinking_level_for_session(
+            session.enable_thinking, session.reasoning_budget
+        ),
     )
 
     def _cancel_active() -> None:
@@ -429,27 +497,34 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
 
     async def _run_chat_turn(text: str) -> None:
         nonlocal active_task
+        batcher = _StreamBatcher(send_event, interval=0.06)
+
+        async def _flushed_event(ev_type: str, **kw: Any) -> None:
+            await batcher.flush()
+            await send_event(ev_type, **kw)
+
         callbacks = AgentCallbacks(
-            on_step=lambda step, max_steps: send_event(
+            on_step=lambda step, max_steps: _flushed_event(
                 "step", step=step, max_steps=max_steps
             ),
-            on_reasoning=lambda delta: send_event("reasoning", delta=delta),
-            on_content=lambda delta: send_event("content", delta=delta),
-            on_tool_start=lambda name, args: send_event(
+            on_reasoning=batcher.push_reasoning,
+            on_content=batcher.push_content,
+            on_tool_start=lambda name, args: _flushed_event(
                 "tool_start", tool=name, args=args
             ),
-            on_tool_end=lambda name, result: send_event(
+            on_tool_end=lambda name, result: _flushed_event(
                 "tool_end", tool=name, result=result[:600], length=len(result)
             ),
-            on_rate_limit=lambda sec, attempt: send_event(
+            on_rate_limit=lambda sec, attempt: _flushed_event(
                 "rate_limit", seconds_left=sec, attempt=attempt
             ),
-            on_status=lambda msg: send_event("status", message=msg),
+            on_status=lambda msg: _flushed_event("status", message=msg),
         )
         try:
             result = await session.run_turn(
                 text, callbacks=callbacks, cancel_event=cancel_event
             )
+            await batcher.flush()
             await send_event(
                 "turn_end",
                 session_id=session.session_id,
@@ -458,6 +533,7 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
                 answer=result.answer,
             )
         except asyncio.CancelledError:
+            await batcher.flush()
             await send_event(
                 "turn_end",
                 session_id=session.session_id,
@@ -466,8 +542,10 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
                 answer="",
             )
         except Exception as exc:
+            await batcher.flush()
             await send_event("error", message=str(exc))
         finally:
+            await batcher.flush()
             cancel_event.clear()
             active_task = None
 
@@ -500,6 +578,19 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
                 if new_model:
                     session.model = new_model
                     await send_event("state", mode=session.safety.mode, model=session.model)
+                continue
+
+            if msg_type == "set_thinking":
+                level = str(data.get("level", "")).strip().lower()
+                if level in THINKING_PRESETS:
+                    en, bgt = THINKING_PRESETS[level]
+                    session.set_thinking(en, bgt)
+                    await send_event(
+                        "state",
+                        mode=session.safety.mode,
+                        model=session.model,
+                        thinking=level,
+                    )
                 continue
 
             if msg_type == "remember":
@@ -544,6 +635,11 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
                 if req_model := data.get("model"):
                     if str(req_model).strip():
                         session.model = str(req_model).strip()
+                if req_thinking := data.get("thinking"):
+                    lvl = str(req_thinking).strip().lower()
+                    if lvl in THINKING_PRESETS:
+                        en, bgt = THINKING_PRESETS[lvl]
+                        session.set_thinking(en, bgt)
                 cancel_event.clear()
                 active_task = asyncio.create_task(_run_chat_turn(user_text))
 

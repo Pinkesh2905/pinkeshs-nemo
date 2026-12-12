@@ -219,6 +219,12 @@ def test_web_approval_flow_approve_and_deny(tmp_path: Path) -> None:
             tool_ends = [e for e in events2 if e["type"] == "tool_end"]
             assert any("User denied" in e["result"] for e in tool_ends)
 
+            # Thinking preset switch updates session budget
+            ws.send_json({"type": "set_thinking", "level": "fast"})
+            state_ev = ws.receive_json()
+            assert state_ev["type"] == "state"
+            assert state_ev["thinking"] == "fast"
+
     audit_records = audit.read_recent()
     decisions = [(r["tool"], r["decision"]) for r in audit_records]
     assert decisions == [("write_file", "approved"), ("write_file", "denied")]

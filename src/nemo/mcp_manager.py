@@ -338,16 +338,23 @@ class MCPManager:
             specs.append(spec)
         return specs
 
-    async def ensure_started(self, timeout: float = 30.0) -> dict[str, ToolSpec]:
-        """Lazily start all enabled MCP servers on first use; keep going on per-server failure."""
+    async def ensure_started(
+        self,
+        timeout: float = 30.0,
+        names: set[str] | None = None,
+    ) -> dict[str, ToolSpec]:
+        """Lazily start enabled MCP servers on first use; keep going on per-server failure."""
         async with self._lock:
-            if not self._started:
-                for server in self.enabled_servers:
-                    try:
-                        await self.start_server(server, timeout=timeout)
-                    except Exception as exc:
-                        self.server_errors[server.name] = str(exc)
-                self._started = True
+            for server in self.enabled_servers:
+                if names is not None and server.name not in names:
+                    continue
+                if server.name in self._sessions:
+                    continue
+                try:
+                    await self.start_server(server, timeout=timeout)
+                except Exception as exc:
+                    self.server_errors[server.name] = str(exc)
+            self._started = True
             return dict(self._tools)
 
     def get_tools(self) -> dict[str, ToolSpec]:

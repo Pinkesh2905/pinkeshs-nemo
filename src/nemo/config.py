@@ -104,7 +104,7 @@ class NemoConfig:
     temperature: float = 1.0
     top_p: float = 0.95
     max_tokens: int = 8192
-    reasoning_budget: int = 4096
+    reasoning_budget: int = 1024
     enable_thinking: bool = True
     max_steps: int = 80
     max_tool_chars: int = 15000

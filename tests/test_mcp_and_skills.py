@@ -238,3 +238,10 @@ def test_doctor_detects_chrome_profiles_and_extension_token(tmp_path: Path, monk
     assert by_name["Chrome & Playwright extension"].passed is True
     assert "Profile 2" in by_name["Chrome & Playwright extension"].detail
     assert by_name["PLAYWRIGHT_MCP_EXTENSION_TOKEN"].warning is True
+
+
+def test_agent_only_starts_playwright_on_browser_intent() -> None:
+    assert AgentSession._needs_browser("List files in this folder") is False
+    assert AgentSession._needs_browser("Read sample.txt") is False
+    assert AgentSession._needs_browser("open https://app.vezapp.com/app/FMT804938/logs") is True
+    assert AgentSession._needs_browser("Check Clappia workflow errors") is True
