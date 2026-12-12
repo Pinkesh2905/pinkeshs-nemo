@@ -2,14 +2,22 @@
   const qs = (id) => document.getElementById(id);
 
   const chatLog = qs("chat-log");
+  const heroWelcome = qs("hero-welcome");
+  const stageScroll = qs("stage-scroll");
   const chatForm = qs("chat-form");
   const chatInput = qs("chat-input");
   const sendBtn = qs("send-btn");
   const stopBtn = qs("stop-btn");
   const newChatBtn = qs("new-chat-btn");
   const sessionListEl = qs("session-list");
+  const auditListEl = qs("audit-list");
+  const refreshAuditBtn = qs("refresh-audit-btn");
   const modelSelect = qs("model-select");
   const modeSelect = qs("mode-select");
+  const composerModeLabel = qs("composer-mode-label");
+  const toolsModeBtn = qs("tools-mode-btn");
+  const quickRememberBtn = qs("quick-remember-btn");
+  const rootsPill = qs("roots-pill");
   const stepPill = qs("step-pill");
   const rpmText = qs("rpm-text");
   const rpmBarFill = qs("rpm-bar-fill");
@@ -17,6 +25,15 @@
   const memoryPreview = qs("memory-preview");
   const memoryForm = qs("memory-form");
   const memoryInput = qs("memory-input");
+  const sideDrawer = qs("side-drawer");
+  const drawerCloseBtn = qs("drawer-close-btn");
+  const toggleDrawerBtn = qs("toggle-drawer-btn");
+  const tabSessionsBtn = qs("tab-sessions-btn");
+  const tabAuditBtn = qs("tab-audit-btn");
+  const tabMemoryBtn = qs("tab-memory-btn");
+  const paneSessions = qs("pane-sessions");
+  const paneMemory = qs("pane-memory");
+  const paneAudit = qs("pane-audit");
   const approvalModal = qs("approval-modal");
   const approvalTool = qs("approval-tool");
   const approvalReason = qs("approval-reason");
@@ -29,6 +46,30 @@
   let activeTurn = null;
   let pendingApprovalId = null;
   let isRunning = false;
+
+  function syncHeroVisibility() {
+    const hasMessages = chatLog.children.length > 0;
+    heroWelcome.classList.toggle("hidden", hasMessages);
+  }
+
+  function switchDrawerTab(tabName) {
+    sideDrawer.classList.remove("collapsed");
+    [tabSessionsBtn, tabAuditBtn, tabMemoryBtn].forEach((b) =>
+      b.classList.toggle("active", b.dataset.drawer === tabName)
+    );
+    paneSessions.classList.toggle("hidden", tabName !== "sessions");
+    paneAudit.classList.toggle("hidden", tabName !== "audit");
+    paneMemory.classList.toggle("hidden", tabName !== "memory");
+    if (tabName === "audit") refreshAudit();
+    if (tabName === "memory") refreshMemory();
+    if (tabName === "sessions") refreshSessions();
+  }
+
+  tabSessionsBtn.addEventListener("click", () => switchDrawerTab("sessions"));
+  tabAuditBtn.addEventListener("click", () => switchDrawerTab("audit"));
+  tabMemoryBtn.addEventListener("click", () => switchDrawerTab("memory"));
+  drawerCloseBtn.addEventListener("click", () => sideDrawer.classList.add("collapsed"));
+  toggleDrawerBtn.addEventListener("click", () => sideDrawer.classList.toggle("collapsed"));
 
   function setStatus(msg) {
     if (!msg) {
@@ -47,10 +88,20 @@
     rpmBarFill.style.width = `${pct}%`;
   }
 
+  function syncModeLabels(mode) {
+    modeSelect.value = mode;
+    composerModeLabel.textContent = `Tools: ${mode}`;
+  }
+
   function setRunning(running) {
     isRunning = running;
     sendBtn.disabled = running;
     stopBtn.disabled = !running;
+    stopBtn.classList.toggle("hidden", !running);
+  }
+
+  function scrollToBottom() {
+    stageScroll.scrollTop = stageScroll.scrollHeight;
   }
 
   function appendUserMessage(text) {
@@ -58,13 +109,14 @@
     card.className = "msg user";
     const role = document.createElement("div");
     role.className = "msg-role";
-    role.textContent = "You";
+    role.textContent = "Pinkesh";
     const body = document.createElement("div");
     body.className = "msg-content";
     body.textContent = text;
     card.append(role, body);
     chatLog.appendChild(card);
-    chatLog.scrollTop = chatLog.scrollHeight;
+    syncHeroVisibility();
+    scrollToBottom();
   }
 
   function createAssistantTurn() {
@@ -90,7 +142,8 @@
 
     card.append(role, reasoningDetails, toolList, content);
     chatLog.appendChild(card);
-    chatLog.scrollTop = chatLog.scrollHeight;
+    syncHeroVisibility();
+    scrollToBottom();
 
     return {
       card,
@@ -126,7 +179,18 @@
         }
       }
     }
-    chatLog.scrollTop = chatLog.scrollHeight;
+    syncHeroVisibility();
+    scrollToBottom();
+  }
+
+  async function refreshHealth() {
+    const res = await fetch("/api/health");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.allowed_roots) && data.allowed_roots.length) {
+      rootsPill.textContent = data.allowed_roots.join(", ");
+      rootsPill.title = data.allowed_roots.join("\n");
+    }
   }
 
   async function refreshSessions() {
@@ -165,13 +229,40 @@
     memoryPreview.textContent = data.text || "(empty)";
   }
 
+  async function refreshAudit() {
+    const res = await fetch("/api/audit?limit=30");
+    if (!res.ok) return;
+    const data = await res.json();
+    auditListEl.innerHTML = "";
+    const entries = (data.entries || []).slice().reverse();
+    for (const entry of entries) {
+      const li = document.createElement("li");
+      li.className = "audit-item";
+      const top = document.createElement("div");
+      top.className = "audit-top";
+      const toolEl = document.createElement("span");
+      toolEl.textContent = entry.tool || "tool";
+      const decEl = document.createElement("span");
+      decEl.className = `audit-decision-${entry.decision || "allowed"}`;
+      decEl.textContent = entry.decision || "";
+      top.append(toolEl, decEl);
+      const argsEl = document.createElement("div");
+      argsEl.textContent = JSON.stringify(entry.args || {});
+      li.append(top, argsEl);
+      auditListEl.appendChild(li);
+    }
+  }
+
+  refreshAuditBtn.addEventListener("click", refreshAudit);
+
   function populateModels(defaultModel, altModel) {
     const options = Array.from(new Set([defaultModel, altModel].filter(Boolean)));
     modelSelect.innerHTML = "";
     for (const slug of options) {
       const opt = document.createElement("option");
       opt.value = slug;
-      opt.textContent = slug;
+      opt.textContent = slug.split("/").pop() || slug;
+      opt.title = slug;
       modelSelect.appendChild(opt);
     }
     if (defaultModel) modelSelect.value = defaultModel;
@@ -204,6 +295,42 @@
     if (e.key === "Escape" && pendingApprovalId) resolveApproval(false);
   });
 
+  function sendPrompt(text) {
+    const cleaned = text.trim();
+    if (!cleaned || isRunning || !ws) return;
+    if (cleaned.startsWith("/remember ")) {
+      const note = cleaned.slice("/remember ".length).trim();
+      if (note) {
+        ws.send(JSON.stringify({ type: "remember", text: note }));
+        chatInput.value = "";
+        setTimeout(refreshMemory, 250);
+      }
+      return;
+    }
+    chatInput.value = "";
+    appendUserMessage(cleaned);
+    activeTurn = createAssistantTurn();
+    setRunning(true);
+    ws.send(
+      JSON.stringify({
+        type: "chat",
+        text: cleaned,
+        mode: modeSelect.value,
+        model: modelSelect.value,
+      })
+    );
+  }
+
+  document.querySelectorAll(".quick-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const prompt = card.dataset.prompt || "";
+      if (prompt) {
+        chatInput.value = prompt;
+        chatInput.focus();
+      }
+    });
+  });
+
   function connectWs() {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const urlParams = new URLSearchParams(window.location.search);
@@ -225,18 +352,20 @@
       if (ev.type === "ready") {
         currentSessionId = ev.session_id;
         populateModels(ev.model, ev.alt_model);
-        modeSelect.value = ev.mode || "readonly";
+        syncModeLabels(ev.mode || "readonly");
         stepPill.textContent = `Step 0/${ev.max_steps || 80}`;
+        refreshHealth();
         refreshSessions();
         refreshMemory();
+        syncHeroVisibility();
       } else if (ev.type === "session_loaded") {
         currentSessionId = ev.session_id;
-        modeSelect.value = ev.mode || "readonly";
+        syncModeLabels(ev.mode || "readonly");
         if (ev.model) modelSelect.value = ev.model;
         renderSavedMessages(ev.messages);
         refreshSessions();
       } else if (ev.type === "state") {
-        if (ev.mode) modeSelect.value = ev.mode;
+        if (ev.mode) syncModeLabels(ev.mode);
         if (ev.model) modelSelect.value = ev.model;
       } else if (ev.type === "step") {
         stepPill.textContent = `Step ${ev.step}/${ev.max_steps}`;
@@ -245,11 +374,11 @@
         if (!activeTurn) activeTurn = createAssistantTurn();
         activeTurn.reasoningDetails.classList.remove("hidden");
         activeTurn.reasoningText.textContent += ev.delta || "";
-        chatLog.scrollTop = chatLog.scrollHeight;
+        scrollToBottom();
       } else if (ev.type === "content") {
         if (!activeTurn) activeTurn = createAssistantTurn();
         activeTurn.content.textContent += ev.delta || "";
-        chatLog.scrollTop = chatLog.scrollHeight;
+        scrollToBottom();
       } else if (ev.type === "tool_start") {
         if (!activeTurn) activeTurn = createAssistantTurn();
         const card = document.createElement("div");
@@ -266,7 +395,7 @@
         card.append(hdr, argsEl, resEl);
         activeTurn.toolList.appendChild(card);
         activeTurn.toolCards.push({ name: ev.tool, card, resEl });
-        chatLog.scrollTop = chatLog.scrollHeight;
+        scrollToBottom();
       } else if (ev.type === "tool_end") {
         if (activeTurn && activeTurn.toolCards.length) {
           const last = activeTurn.toolCards[activeTurn.toolCards.length - 1];
@@ -301,29 +430,7 @@
 
   chatForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const text = chatInput.value.trim();
-    if (!text || isRunning || !ws) return;
-    if (text.startsWith("/remember ")) {
-      const note = text.slice("/remember ".length).trim();
-      if (note) {
-        ws.send(JSON.stringify({ type: "remember", text: note }));
-        chatInput.value = "";
-        setTimeout(refreshMemory, 250);
-      }
-      return;
-    }
-    chatInput.value = "";
-    appendUserMessage(text);
-    activeTurn = createAssistantTurn();
-    setRunning(true);
-    ws.send(
-      JSON.stringify({
-        type: "chat",
-        text,
-        mode: modeSelect.value,
-        model: modelSelect.value,
-      })
-    );
+    sendPrompt(chatInput.value);
   });
 
   chatInput.addEventListener("keydown", (e) => {
@@ -339,11 +446,24 @@
 
   newChatBtn.addEventListener("click", () => {
     chatLog.innerHTML = "";
+    syncHeroVisibility();
     ws?.send(JSON.stringify({ type: "select_session", session_id: null }));
   });
 
   modeSelect.addEventListener("change", () => {
+    syncModeLabels(modeSelect.value);
     ws?.send(JSON.stringify({ type: "set_mode", mode: modeSelect.value }));
+  });
+
+  toolsModeBtn.addEventListener("click", () => {
+    const next = modeSelect.value === "readonly" ? "edit" : "readonly";
+    syncModeLabels(next);
+    ws?.send(JSON.stringify({ type: "set_mode", mode: next }));
+  });
+
+  quickRememberBtn.addEventListener("click", () => {
+    switchDrawerTab("memory");
+    memoryInput.focus();
   });
 
   modelSelect.addEventListener("change", () => {

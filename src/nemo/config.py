@@ -172,11 +172,14 @@ def load_config(config_path: Path | None = None) -> NemoConfig:
     load_env_files()
     path = config_path or get_config_path()
     data: dict[str, Any] = {}
-    if path.exists():
-        with path.open("rb") as f:
-            raw = tomllib.load(f)
-        if isinstance(raw, dict):
-            data.update(raw)
+    try:
+        if path.exists():
+            with path.open("rb") as f:
+                raw = tomllib.load(f)
+            if isinstance(raw, dict):
+                data.update(raw)
+    except OSError:
+        pass
 
     cfg = NemoConfig()
     for key, val in data.items():
@@ -322,8 +325,11 @@ def get_mcp_config_path(cfg: NemoConfig | None = None) -> Path:
     if cfg and cfg.mcp_config_path:
         return Path(cfg.mcp_config_path).expanduser().resolve()
     data_cfg = get_data_dir() / "mcp_servers.json"
-    if data_cfg.exists():
-        return data_cfg
+    try:
+        if data_cfg.exists():
+            return data_cfg
+    except OSError:
+        pass
     return _REPO_ROOT / "mcp_servers.json"
 
 

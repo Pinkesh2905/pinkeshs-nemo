@@ -641,11 +641,14 @@ def _cmd_web(args: argparse.Namespace, style: ConsoleStyle) -> int:
     port = cfg.web_port
     url = f"http://{host}:{port}/?token={token}"
 
-    print(style.bold(f"Nemo Web UI v{__version__}"))
-    print(style.green(f"Open: {url}"))
-    print(style.dim(f"Roots: {', '.join(str(r) for r in cfg.resolved_roots())}"))
+    print(style.bold(f"Nemo Web UI v{__version__}"), flush=True)
+    print(style.green(f"Open: {url}"), flush=True)
+    print(style.dim(f"Roots: {', '.join(str(r) for r in cfg.resolved_roots())}"), flush=True)
     if not get_api_key():
-        print(style.yellow("Warning: NVIDIA_API_KEY is not set yet. Set it via `nemo login` or .env."))
+        print(
+            style.yellow("Warning: NVIDIA_API_KEY is not set yet. Set it via `nemo login` or .env."),
+            flush=True,
+        )
 
     should_open = bool(getattr(args, "open", False)) or not bool(getattr(args, "no_open", False))
     if should_open:

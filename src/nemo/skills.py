@@ -76,9 +76,13 @@ class SkillRegistry:
     def _current_snapshot(self) -> tuple[tuple[str, int], ...]:
         items: list[tuple[str, int]] = []
         for directory in self.dirs:
-            if not directory.is_dir():
+            try:
+                if not directory.is_dir():
+                    continue
+                files = sorted(directory.glob("*.md"))
+            except OSError:
                 continue
-            for md_file in sorted(directory.glob("*.md")):
+            for md_file in files:
                 try:
                     mtime = md_file.stat().st_mtime_ns
                     items.append((str(md_file.resolve()), mtime))
@@ -94,9 +98,13 @@ class SkillRegistry:
 
         loaded: dict[str, SkillEntry] = {}
         for directory in self.dirs:
-            if not directory.is_dir():
+            try:
+                if not directory.is_dir():
+                    continue
+                files = sorted(directory.glob("*.md"))
+            except OSError:
                 continue
-            for md_file in sorted(directory.glob("*.md")):
+            for md_file in files:
                 try:
                     raw = md_file.read_text(encoding="utf-8", errors="replace")
                 except OSError:

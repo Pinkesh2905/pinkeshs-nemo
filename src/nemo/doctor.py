@@ -139,7 +139,11 @@ def _check_config() -> tuple[DoctorCheck, NemoConfig | None]:
             ),
             None,
         )
-    status = "loaded" if cfg_path.exists() else "using defaults (no file yet)"
+    try:
+        exists = cfg_path.exists()
+    except OSError:
+        exists = False
+    status = "loaded" if exists else "using defaults (no file yet)"
     return (
         DoctorCheck(
             name="Config file",
