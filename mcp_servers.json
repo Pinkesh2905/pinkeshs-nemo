@@ -1,0 +1,63 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "enabled": true,
+      "mode": "read",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--extension"
+      ],
+      "env": {}
+    },
+    "mysql-nfl": {
+      "enabled": false,
+      "mode": "read",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@benborla29/mcp-server-mysql"
+      ],
+      "env": {
+        "MYSQL_HOST": "${MYSQL_HOST}",
+        "MYSQL_PORT": "${MYSQL_PORT}",
+        "MYSQL_USER": "${MYSQL_USER}",
+        "MYSQL_PASS": "${MYSQL_PASS}",
+        "MYSQL_DB": "${MYSQL_DB}"
+      }
+    },
+    "tallyprime": {
+      "enabled": false,
+      "mode": "read",
+      "command": "node",
+      "args": [
+        "C:\\Projects\\tally-mcp\\index.js"
+      ],
+      "env": {
+        "TALLY_HOST": "http://127.0.0.1:9000"
+      }
+    },
+    "whatsapp-reader": {
+      "enabled": false,
+      "mode": "read",
+      "command": "node",
+      "args": [
+        "C:\\Projects\\whatsapp-mcp\\index.js"
+      ],
+      "env": {}
+    },
+    "clappia-mcp": {
+      "enabled": false,
+      "mode": "write",
+      "command": "npx",
+      "args": [
+        "-y",
+        "clappia-mcp"
+      ],
+      "env": {
+        "CLAPPIA_API_KEY": "${CLAPPIA_API_KEY}"
+      }
+    }
+  }
+}

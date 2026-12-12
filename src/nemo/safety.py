@@ -1,4 +1,4 @@
-"""Code-enforced safety policy: modes, path confinement, and approvals."""
+"""Code-enforced safety policy: modes, path confinement, URL allowlist, and approvals."""
 
 from __future__ import annotations
 
@@ -7,9 +7,30 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 Mode = Literal["readonly", "edit"]
+
+READ_BROWSER_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_navigate",
+        "browser_navigate_back",
+        "browser_snapshot",
+        "browser_click",
+        "browser_hover",
+        "browser_tabs",
+        "browser_wait_for",
+    }
+)
+
+DANGER_CLICK_RE = re.compile(
+    r"\b(rerun|re-run|stop|delete|remove|restore|roll ?back|save|publish|archive|"
+    r"clone|copy workflow|export|download|submit|confirm|discard|undo|redo|trial|"
+    r"generate|api key|add|start|turn off|turn on|disable|enable|bulk|upload)\b|^\s*\+\s*$",
+    re.IGNORECASE,
+)
 
 _SENSITIVE_KEY_PARTS = (
     "password",
@@ -67,6 +88,33 @@ def resolve_in_roots(raw_path: str, allowed_roots: list[Path]) -> Path:
     )
 
 
+def is_url_allowed(url: str, allowed_hosts: list[str]) -> tuple[bool, str]:
+    """Check whether URL uses http(s) and its hostname matches allowed_hosts."""
+    parsed = urlparse(str(url or "").strip())
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+
+    if scheme not in {"http", "https"} or not host:
+        return False, (
+            f"Blocked: {url or 'that URL'} is not an allowed http(s) URL. "
+            f"Allowed hosts: {', '.join(allowed_hosts)}."
+        )
+
+    normalized = [h.strip().lower().lstrip(".") for h in allowed_hosts if h.strip()]
+    if any(host == h or host.endswith("." + h) for h in normalized):
+        return True, ""
+
+    return False, (
+        f"Blocked: {host} is not an allowed site. "
+        f"Allowed: {', '.join(normalized)}."
+    )
+
+
+def is_dangerous_click(element_label: str) -> bool:
+    """Return True if a browser_click element description looks mutating/risky."""
+    return bool(DANGER_CLICK_RE.search(str(element_label or "")))
+
+
 def redact_args(args: dict[str, Any], max_str_len: int = 200) -> dict[str, Any]:
     """Return a copy of args safe to display or log (secrets redacted, long text clipped)."""
     redacted: dict[str, Any] = {}
@@ -84,12 +132,13 @@ def redact_args(args: dict[str, Any], max_str_len: int = 200) -> dict[str, Any]:
 
 
 class SafetyPolicy:
-    """Enforces mode-based tool visibility, path bounds, and user approvals."""
+    """Enforces mode-based tool visibility, path/URL bounds, click guards, and approvals."""
 
     def __init__(
         self,
         mode: Mode = "readonly",
         allowed_roots: list[Path] | None = None,
+        allowed_hosts: list[str] | None = None,
         approve_fn: ApprovalCallback | None = None,
         session_allow_edits: bool = False,
     ) -> None:
@@ -98,6 +147,15 @@ class SafetyPolicy:
         self.mode: Mode = mode
         self.allowed_roots: list[Path] = [
             r.expanduser().resolve() for r in (allowed_roots or [Path.cwd()])
+        ]
+        self.allowed_hosts: list[str] = [
+            h.strip().lower()
+            for h in (
+                allowed_hosts
+                if allowed_hosts is not None
+                else ["clappia.com", "app.vezapp.com"]
+            )
+            if h.strip()
         ]
         self.approve_fn = approve_fn
         self.session_allow_edits = session_allow_edits
@@ -112,6 +170,22 @@ class SafetyPolicy:
         """Resolve a user/model-supplied path inside allowed_roots."""
         return resolve_in_roots(raw_path, self.allowed_roots)
 
+    async def _request_approval(
+        self, tool_name: str, args: dict[str, Any], reason: str
+    ) -> bool:
+        if self.approve_fn is None:
+            return False
+        safe_args = redact_args(args)
+        summary = f"{tool_name}({json.dumps(safe_args, ensure_ascii=False)})"
+        req = ApprovalRequest(
+            tool_name=tool_name,
+            args=safe_args,
+            reason=reason,
+            summary=summary,
+        )
+        res = self.approve_fn(req)
+        return await res if asyncio.iscoroutine(res) else bool(res)
+
     async def authorize(
         self,
         tool_name: str,
@@ -119,12 +193,34 @@ class SafetyPolicy:
         is_write_tool: bool,
         reason: str = "",
     ) -> tuple[bool, str]:
-        """Authorize a tool call. Never auto-approves writes unless session_allow_edits=True."""
+        """Authorize a tool call with mode, URL allowlist, click guard, and approvals."""
         if not self.is_tool_visible(is_write_tool):
             return (
                 False,
                 f"Blocked: tool '{tool_name}' is disabled in readonly mode.",
             )
+
+        base_name = tool_name.split("__", 1)[-1]
+
+        if base_name == "browser_navigate":
+            ok, url_msg = is_url_allowed(str(args.get("url", "")), self.allowed_hosts)
+            if not ok:
+                return False, url_msg
+
+        if base_name == "browser_click":
+            label = str(args.get("element", ""))
+            if is_dangerous_click(label):
+                approved = await self._request_approval(
+                    tool_name,
+                    args,
+                    reason=f"Click target {label!r} matched dangerous-action guard.",
+                )
+                if not approved:
+                    return (
+                        False,
+                        "User denied this click. Do not retry it; continue read-only.",
+                    )
+                return True, ""
 
         if not is_write_tool:
             return True, ""
@@ -135,16 +231,11 @@ class SafetyPolicy:
         if self.approve_fn is None:
             return False, "Blocked: no approval handler is available."
 
-        safe_args = redact_args(args)
-        summary = f"{tool_name}({json.dumps(safe_args, ensure_ascii=False)})"
-        req = ApprovalRequest(
-            tool_name=tool_name,
-            args=safe_args,
-            reason=reason or "Action modifies files or executes a command.",
-            summary=summary,
+        approved = await self._request_approval(
+            tool_name,
+            args,
+            reason=reason or "Action modifies state or executes a command.",
         )
-        res = self.approve_fn(req)
-        approved = await res if asyncio.iscoroutine(res) else bool(res)
         if not approved:
             return False, f"User denied {tool_name}."
         return True, ""

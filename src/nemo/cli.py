@@ -20,14 +20,18 @@ from nemo.config import (
     delete_api_key,
     get_api_key,
     get_config_path,
+    get_mcp_config_path,
+    get_skills_dirs,
     load_config,
     save_api_key,
     set_config_value,
 )
 from nemo.doctor import run_doctor
 from nemo.llm import NemotronClient
+from nemo.mcp_manager import MCPManager
 from nemo.ratelimit import get_shared_limiter
 from nemo.safety import ApprovalRequest, SafetyPolicy
+from nemo.skills import SkillRegistry, build_load_skill_tool
 from nemo.tools import build_builtin_tools
 
 
@@ -128,11 +132,16 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("login", parents=[common], help="Store NVIDIA_API_KEY in Windows Credential Manager.")
     sub.add_parser("logout", parents=[common], help="Remove stored NVIDIA_API_KEY from Credential Manager.")
 
-    doc_p = sub.add_parser("doctor", parents=[common], help="Run environment and API health checks.")
+    doc_p = sub.add_parser("doctor", parents=[common], help="Run environment, Chrome, MCP, and API health checks.")
     doc_p.add_argument(
         "--skip-api",
         action="store_true",
         help="Skip the live NVIDIA API ping check.",
+    )
+    doc_p.add_argument(
+        "--skip-mcp",
+        action="store_true",
+        help="Skip starting enabled MCP servers during doctor.",
     )
 
     cfg_p = sub.add_parser("config", parents=[common], help="Inspect or update config.toml.")
@@ -141,6 +150,12 @@ def _build_parser() -> argparse.ArgumentParser:
     cfg_set = cfg_sub.add_parser("set", help="Update a configuration key.")
     cfg_set.add_argument("key", help="Configuration key name.")
     cfg_set.add_argument("value", help="New value.")
+
+    skills_p = sub.add_parser("skills", parents=[common], help="List or inspect markdown skills.")
+    skills_sub = skills_p.add_subparsers(dest="skills_action")
+    skills_sub.add_parser("list", help="List available skills.")
+    skills_show = skills_sub.add_parser("show", help="Print the full content of a skill.")
+    skills_show.add_argument("name", help="Skill name.")
 
     return parser
 
@@ -171,20 +186,29 @@ def _make_session(args: argparse.Namespace, style: ConsoleStyle) -> AgentSession
     api_key = get_api_key()
     if not api_key:
         raise RuntimeError(
-            "Missing NVIDIA API key. Run `nemo login` or set `$env:NVIDIA_API_KEY`."
+            "Missing NVIDIA API key. Run `nemo login`, paste it in .env, or set `$env:NVIDIA_API_KEY`."
         )
 
     roots = cfg.resolved_roots()
     safety = SafetyPolicy(
         mode=cfg.mode,  # type: ignore[arg-type]
         allowed_roots=roots,
+        allowed_hosts=cfg.allowed_hosts,
         approve_fn=_make_cli_approver(style),
     )
+
+    skill_registry = SkillRegistry(get_skills_dirs(cfg))
     tools = build_builtin_tools(
         safety=safety,
         max_tool_chars=cfg.max_tool_chars,
         command_timeout=cfg.command_timeout,
     )
+    load_skill_spec = build_load_skill_tool(skill_registry)
+    tools[load_skill_spec.name] = load_skill_spec
+
+    mcp_path = get_mcp_config_path(cfg)
+    mcp_manager = MCPManager(cfg, mcp_config_path=mcp_path)
+
     limiter = get_shared_limiter(max_rpm=cfg.rpm_limit, min_gap=cfg.min_request_gap)
     llm = NemotronClient(cfg, api_key=api_key, rate_limiter=limiter)
     return AgentSession(
@@ -194,6 +218,8 @@ def _make_session(args: argparse.Namespace, style: ConsoleStyle) -> AgentSession
         tools=tools,
         model=cfg.model,
         enable_thinking=cfg.enable_thinking,
+        skill_registry=skill_registry,
+        mcp_manager=mcp_manager,
     )
 
 
@@ -254,6 +280,9 @@ def _make_callbacks(style: ConsoleStyle, show_thinking: bool) -> AgentCallbacks:
         if seconds_left <= 1:
             print()
 
+    def on_status(msg: str) -> None:
+        print(style.yellow(msg), flush=True)
+
     return AgentCallbacks(
         on_step=on_step,
         on_reasoning=on_reasoning,
@@ -261,6 +290,7 @@ def _make_callbacks(style: ConsoleStyle, show_thinking: bool) -> AgentCallbacks:
         on_tool_start=on_tool_start,
         on_tool_end=on_tool_end,
         on_rate_limit=on_rate_limit,
+        on_status=on_status,
     )
 
 
@@ -270,74 +300,88 @@ async def _run_interactive(session: AgentSession, style: ConsoleStyle) -> int:
     print(style.dim(f"Model:   {session.model}"))
     print(style.dim(f"Mode:    {session.safety.mode}"))
     print(style.dim(f"Roots:   {roots_str}"))
-    print(style.dim("Commands: /mode readonly|edit, /clear, /help, exit\n"))
+    if session.mcp_manager and session.mcp_manager.enabled_servers:
+        names = ", ".join(s.name for s in session.mcp_manager.enabled_servers)
+        print(style.dim(f"MCP:     {names} (starts lazily on first message)"))
+    print(style.dim("Commands: /mode readonly|edit, /skills, /clear, /help, exit\n"))
 
-    while True:
-        try:
-            prompt = (await asyncio.to_thread(input, "You: ")).strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return 0
+    try:
+        while True:
+            try:
+                prompt = (await asyncio.to_thread(input, "You: ")).strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return 0
 
-        if not prompt:
-            continue
-        if prompt.lower() in {"exit", "quit"}:
-            return 0
-        if prompt == "/help":
-            print(
-                "Commands:\n"
-                "  /mode readonly|edit  Switch permission mode\n"
-                "  /clear               Reset conversation history\n"
-                "  exit | quit          Exit Nemo\n"
+            if not prompt:
+                continue
+            if prompt.lower() in {"exit", "quit"}:
+                return 0
+            if prompt == "/help":
+                print(
+                    "Commands:\n"
+                    "  /mode readonly|edit  Switch permission mode\n"
+                    "  /skills              List loaded skills\n"
+                    "  /clear               Reset conversation history\n"
+                    "  exit | quit          Exit Nemo\n"
+                )
+                continue
+            if prompt == "/skills":
+                if session.skill_registry:
+                    print(session.skill_registry.render_index() + "\n")
+                else:
+                    print("No skill registry loaded.\n")
+                continue
+            if prompt == "/clear":
+                session.reset_history()
+                print(style.dim("Conversation cleared.\n"))
+                continue
+            if prompt.startswith("/mode"):
+                parts = prompt.split()
+                if len(parts) == 2 and parts[1] in {"readonly", "edit"}:
+                    session.set_mode(parts[1])  # type: ignore[arg-type]
+                    print(style.green(f"Mode switched to {parts[1]}.\n"))
+                else:
+                    print(style.red("Usage: /mode readonly | /mode edit\n"))
+                continue
+
+            callbacks = _make_callbacks(style, session.enable_thinking)
+            cancel_event = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            turn_task = asyncio.create_task(
+                session.run_turn(prompt, callbacks=callbacks, cancel_event=cancel_event)
             )
-            continue
-        if prompt == "/clear":
-            session.reset_history()
-            print(style.dim("Conversation cleared.\n"))
-            continue
-        if prompt.startswith("/mode"):
-            parts = prompt.split()
-            if len(parts) == 2 and parts[1] in {"readonly", "edit"}:
-                session.set_mode(parts[1])  # type: ignore[arg-type]
-                print(style.green(f"Mode switched to {parts[1]}.\n"))
-            else:
-                print(style.red("Usage: /mode readonly | /mode edit\n"))
-            continue
+            prev_sigint = signal.getsignal(signal.SIGINT)
 
-        callbacks = _make_callbacks(style, session.enable_thinking)
-        cancel_event = asyncio.Event()
-        loop = asyncio.get_running_loop()
-        turn_task = asyncio.create_task(
-            session.run_turn(prompt, callbacks=callbacks, cancel_event=cancel_event)
-        )
-        prev_sigint = signal.getsignal(signal.SIGINT)
+            def _handle_sigint(_signum: int, _frame: Any) -> None:
+                cancel_event.set()
+                loop.call_soon_threadsafe(turn_task.cancel)
 
-        def _handle_sigint(_signum: int, _frame: Any) -> None:
-            cancel_event.set()
-            loop.call_soon_threadsafe(turn_task.cancel)
-
-        signal.signal(signal.SIGINT, _handle_sigint)
-        try:
-            result = await turn_task
-            print()
-            if result.stopped_reason == "max_steps":
-                print(style.yellow(f"[stopped after max {session.config.max_steps} steps]"))
-            elif result.stopped_reason == "max_runtime":
-                print(style.yellow("[stopped after reaching max runtime]"))
-            elif result.stopped_reason == "cancelled":
-                print(style.yellow("[turn cancelled]"))
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            if not turn_task.done():
-                turn_task.cancel()
-                try:
-                    await turn_task
-                except asyncio.CancelledError:
-                    pass
-            print(style.yellow("\n[turn cancelled]\n"))
-        except Exception as exc:
-            print(style.red(f"\nError: {exc}\n"))
-        finally:
-            signal.signal(signal.SIGINT, prev_sigint)
+            signal.signal(signal.SIGINT, _handle_sigint)
+            try:
+                result = await turn_task
+                print()
+                if result.stopped_reason == "max_steps":
+                    print(style.yellow(f"[stopped after max {session.config.max_steps} steps]"))
+                elif result.stopped_reason == "max_runtime":
+                    print(style.yellow("[stopped after reaching max runtime]"))
+                elif result.stopped_reason == "cancelled":
+                    print(style.yellow("[turn cancelled]"))
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                if not turn_task.done():
+                    turn_task.cancel()
+                    try:
+                        await turn_task
+                    except asyncio.CancelledError:
+                        pass
+                print(style.yellow("\n[turn cancelled]\n"))
+            except Exception as exc:
+                print(style.red(f"\nError: {exc}\n"))
+            finally:
+                signal.signal(signal.SIGINT, prev_sigint)
+    finally:
+        if session.mcp_manager is not None:
+            await session.mcp_manager.close()
 
 
 async def _run_oneshot(session: AgentSession, task: str, style: ConsoleStyle) -> int:
@@ -355,6 +399,9 @@ async def _run_oneshot(session: AgentSession, task: str, style: ConsoleStyle) ->
     except Exception as exc:
         print(style.red(f"\nError: {exc}"))
         return 1
+    finally:
+        if session.mcp_manager is not None:
+            await session.mcp_manager.close()
 
 
 def _cmd_login(style: ConsoleStyle) -> int:
@@ -379,16 +426,23 @@ def _cmd_logout(style: ConsoleStyle) -> int:
     return 0
 
 
-async def _cmd_doctor(style: ConsoleStyle, skip_api: bool) -> int:
-    checks = await run_doctor(check_api=not skip_api)
+async def _cmd_doctor(
+    style: ConsoleStyle, skip_api: bool, skip_mcp: bool
+) -> int:
+    checks = await run_doctor(check_api=not skip_api, check_mcp=not skip_mcp)
     all_passed = True
     for chk in checks:
-        tag = style.green("PASS") if chk.passed else style.red("FAIL")
+        if chk.warning:
+            tag = style.yellow("WARN")
+        elif chk.passed:
+            tag = style.green("PASS")
+        else:
+            tag = style.red("FAIL")
         print(f"[{tag}] {chk.name}: {chk.detail}")
         if not chk.passed:
             all_passed = False
-            if chk.fix:
-                print(style.yellow(f"       Fix: {chk.fix}"))
+        if (not chk.passed or chk.warning) and chk.fix:
+            print(style.yellow(f"       Fix: {chk.fix}"))
     return 0 if all_passed else 1
 
 
@@ -411,6 +465,29 @@ def _cmd_config(args: argparse.Namespace, style: ConsoleStyle) -> int:
     return 1
 
 
+def _cmd_skills(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    cfg = load_config()
+    registry = SkillRegistry(get_skills_dirs(cfg))
+    action = getattr(args, "skills_action", None) or "list"
+    if action == "list":
+        skills = registry.list_skills()
+        if not skills:
+            print("No skills found.")
+            return 0
+        for skill in skills:
+            print(f"{style.cyan(skill.name)}: {skill.description}")
+            print(style.dim(f"  file: {skill.path}"))
+        return 0
+    if action == "show":
+        entry = registry.get_skill(args.name)
+        if entry is None:
+            print(style.red(f"Error: skill {args.name!r} not found."))
+            return 1
+        print(entry.body)
+        return 0
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the `nemo` CLI."""
     _configure_utf8_streams()
@@ -425,8 +502,16 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_logout(style)
     if cmd == "config":
         return _cmd_config(args, style)
+    if cmd == "skills":
+        return _cmd_skills(args, style)
     if cmd == "doctor":
-        return asyncio.run(_cmd_doctor(style, skip_api=bool(getattr(args, "skip_api", False))))
+        return asyncio.run(
+            _cmd_doctor(
+                style,
+                skip_api=bool(getattr(args, "skip_api", False)),
+                skip_mcp=bool(getattr(args, "skip_mcp", False)),
+            )
+        )
 
     try:
         session = _make_session(args, style)

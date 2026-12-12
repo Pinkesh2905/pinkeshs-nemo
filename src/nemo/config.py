@@ -109,6 +109,7 @@ class NemoConfig:
     max_steps: int = 80
     max_tool_chars: int = 15000
     keep_full_tool_results: int = 3
+    history_char_budget: int = 60000
     rpm_limit: int = 40
     min_request_gap: float = 1.6
     mode: str = "readonly"
@@ -117,6 +118,8 @@ class NemoConfig:
         default_factory=lambda: ["clappia.com", "app.vezapp.com"]
     )
     chrome_profile: str = "Profile 2"
+    skills_dir: str = ""
+    mcp_config_path: str = ""
     command_timeout: int = 60
     max_runtime_seconds: int = 900
     web_host: str = "127.0.0.1"
@@ -143,6 +146,7 @@ _INT_FIELDS = {
     "max_steps",
     "max_tool_chars",
     "keep_full_tool_results",
+    "history_char_budget",
     "rpm_limit",
     "command_timeout",
     "max_runtime_seconds",
@@ -304,6 +308,37 @@ def save_api_key(api_key: str) -> None:
     if not cleaned:
         raise ValueError("API key cannot be empty.")
     keyring.set_password(KEYRING_SERVICE, KEYRING_USERNAME, cleaned)
+
+
+def get_repo_root() -> Path:
+    """Return the repository root directory."""
+    return _REPO_ROOT
+
+
+def get_mcp_config_path(cfg: NemoConfig | None = None) -> Path:
+    """Return path to mcp_servers.json."""
+    if env_mcp := os.environ.get("NEMO_MCP_CONFIG"):
+        return Path(env_mcp).expanduser().resolve()
+    if cfg and cfg.mcp_config_path:
+        return Path(cfg.mcp_config_path).expanduser().resolve()
+    data_cfg = get_data_dir() / "mcp_servers.json"
+    if data_cfg.exists():
+        return data_cfg
+    return _REPO_ROOT / "mcp_servers.json"
+
+
+def get_skills_dirs(cfg: NemoConfig | None = None) -> list[Path]:
+    """Return skill directories in load order."""
+    if env_dir := os.environ.get("NEMO_SKILLS_DIR"):
+        return [Path(env_dir).expanduser().resolve()]
+    dirs: list[Path] = []
+    if cfg and cfg.skills_dir:
+        dirs.append(Path(cfg.skills_dir).expanduser().resolve())
+    dirs.append(_REPO_ROOT / "skills")
+    user_skills = get_data_dir() / "skills"
+    if user_skills not in dirs:
+        dirs.append(user_skills)
+    return dirs
 
 
 def delete_api_key() -> bool:
