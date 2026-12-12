@@ -84,7 +84,7 @@ def test_web_http_auth_and_rejected_ws_origin(tmp_path: Path) -> None:
 
         ok = client.get("/?token=secret-tok-123")
         assert ok.status_code == 200
-        assert "Nemo" in ok.text
+        assert "Pinkesh's Nemo" in ok.text
 
         # Cookie set by GET / grants access to API endpoints
         health = client.get("/api/health")

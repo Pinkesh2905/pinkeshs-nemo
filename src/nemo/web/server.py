@@ -179,7 +179,7 @@ def create_app(
         if deps.mcp_manager is not None:
             await deps.mcp_manager.close()
 
-    app = FastAPI(title="Nemo Web UI", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="Pinkesh's Nemo", version=__version__, lifespan=lifespan)
     app.state.deps = deps
 
     @app.get("/", response_class=HTMLResponse)
