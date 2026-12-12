@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from nemo.agent import AgentSession
-from nemo.config import NemoConfig, load_config, save_config, set_config_value
+from nemo.config import (
+    NemoConfig,
+    get_api_key,
+    get_api_key_source,
+    load_config,
+    save_config,
+    set_config_value,
+)
 from nemo.doctor import run_doctor
 from nemo.llm import NemotronClient
 from nemo.ratelimit import SharedRateLimiter
@@ -112,6 +120,7 @@ def test_fake_llm_end_to_end_tool_call_blocked_call_and_final_answer(tmp_path: P
 def test_config_roundtrip_and_doctor_skip_api(tmp_path: Path, monkeypatch) -> None:
     cfg_path = tmp_path / "config.toml"
     monkeypatch.setenv("NEMO_CONFIG_PATH", str(cfg_path))
+    monkeypatch.setenv("NEMO_ENV_FILE", str(tmp_path / "missing.env"))
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
 
     cfg = NemoConfig(model="nvidia/nemotron-3.5-lightning-30b-a3b", max_steps=50)
@@ -126,3 +135,27 @@ def test_config_roundtrip_and_doctor_skip_api(tmp_path: Path, monkeypatch) -> No
     checks = asyncio.run(run_doctor(check_api=False))
     names = {c.name for c in checks}
     assert {"Python version", "Python packages", "Node.js & npx", "Config file", "NVIDIA API key"} <= names
+
+
+def test_dotenv_loading_and_precedence(tmp_path: Path, monkeypatch) -> None:
+    env_file = tmp_path / ".env"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NEMO_ENV_FILE", str(env_file))
+    monkeypatch.setenv("NEMO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+
+    # Empty placeholder should not set an empty env var.
+    env_file.write_text("# comment\nNVIDIA_API_KEY=\n", encoding="utf-8")
+    load_config(tmp_path / "config.toml")
+    assert os.environ.get("NVIDIA_API_KEY") is None
+
+    # Populated .env key should load automatically.
+    env_file.write_text('NVIDIA_API_KEY="nvapi-from-dotenv"\n', encoding="utf-8")
+    assert get_api_key() == "nvapi-from-dotenv"
+    source = get_api_key_source()
+    assert source is not None and source.startswith(".env (")
+
+    # Explicit environment variable takes precedence over .env.
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-explicit-env")
+    assert get_api_key() == "nvapi-explicit-env"
+    assert get_api_key_source() == "env"

@@ -21,6 +21,58 @@ KEYRING_USERNAME = "nvidia_api_key"
 DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 ALT_MODEL = "nvidia/nemotron-3-super-120b-a12b"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_ENV_LOADED_KEYS: dict[str, tuple[Path, str]] = {}
+
+
+def _candidate_env_files() -> list[Path]:
+    """Return candidate .env paths in priority order (first non-empty key wins)."""
+    if env_override := os.environ.get("NEMO_ENV_FILE"):
+        return [Path(env_override).expanduser().resolve()]
+
+    candidates: list[Path] = [
+        Path.cwd() / ".env",
+        get_data_dir() / ".env",
+        _REPO_ROOT / ".env",
+    ]
+
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for path in candidates:
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(resolved)
+    return unique
+
+
+def load_env_files() -> None:
+    """Load non-empty KEY=VALUE entries from .env into os.environ without overriding."""
+    for env_path in _candidate_env_files():
+        if not env_path.is_file():
+            continue
+        try:
+            lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for raw_line in lines:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in {'"', "'"}:
+                val = val[1:-1]
+            if not key or not val:
+                continue
+            if key not in os.environ or not os.environ[key].strip():
+                os.environ[key] = val
+                _ENV_LOADED_KEYS[key] = (env_path, val)
 
 
 def get_data_dir() -> Path:
@@ -113,6 +165,7 @@ def _parse_bool(value: str) -> bool:
 
 def load_config(config_path: Path | None = None) -> NemoConfig:
     """Load configuration from config.toml and apply environment overrides."""
+    load_env_files()
     path = config_path or get_config_path()
     data: dict[str, Any] = {}
     if path.exists():
@@ -215,7 +268,8 @@ def set_config_value(
 
 
 def get_api_key() -> str | None:
-    """Read NVIDIA API key from NVIDIA_API_KEY env var or Windows Credential Manager."""
+    """Read NVIDIA API key from NVIDIA_API_KEY env/.env or Windows Credential Manager."""
+    load_env_files()
     env_key = os.environ.get("NVIDIA_API_KEY", "").strip()
     if env_key:
         return env_key
@@ -227,8 +281,13 @@ def get_api_key() -> str | None:
 
 
 def get_api_key_source() -> str | None:
-    """Return where the active API key comes from ('env', 'keyring', or None)."""
-    if os.environ.get("NVIDIA_API_KEY", "").strip():
+    """Return where the active API key comes from ('env', '.env', 'keyring', or None)."""
+    load_env_files()
+    env_val = os.environ.get("NVIDIA_API_KEY", "").strip()
+    if env_val:
+        loaded = _ENV_LOADED_KEYS.get("NVIDIA_API_KEY")
+        if loaded and loaded[1] == env_val:
+            return f".env ({loaded[0]})"
         return "env"
     try:
         stored = keyring.get_password(KEYRING_SERVICE, KEYRING_USERNAME)
