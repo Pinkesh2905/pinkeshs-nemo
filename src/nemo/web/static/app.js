@@ -119,12 +119,166 @@
     scrollToBottom();
   }
 
+  function createInlineFragment(text) {
+    const frag = document.createDocumentFragment();
+    const parts = text.split(/(<br\s*\/?>|`[^`]+`|\*\*[^*]+\*\*)/gi);
+    for (const part of parts) {
+      if (!part) continue;
+      if (/^<br\s*\/?>$/i.test(part)) {
+        frag.appendChild(document.createElement("br"));
+      } else if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+        const code = document.createElement("code");
+        code.textContent = part.slice(1, -1);
+        frag.appendChild(code);
+      } else if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
+        const strong = document.createElement("strong");
+        strong.textContent = part.slice(2, -2);
+        frag.appendChild(strong);
+      } else {
+        frag.appendChild(document.createTextNode(part));
+      }
+    }
+    return frag;
+  }
+
+  function renderMarkdownInto(container, mdText) {
+    container.innerHTML = "";
+    const text = (mdText || "").replace(/\r\n/g, "\n");
+    const lines = text.split("\n");
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+
+      // Fenced code block
+      if (line.trim().startsWith("```")) {
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        i++;
+        const pre = document.createElement("pre");
+        const code = document.createElement("code");
+        code.textContent = codeLines.join("\n");
+        pre.appendChild(code);
+        container.appendChild(pre);
+        continue;
+      }
+
+      // Markdown table
+      if (
+        line.trim().startsWith("|") &&
+        i + 1 < lines.length &&
+        /^\|[\s:|-]+\|/.test(lines[i + 1].trim())
+      ) {
+        const parseRow = (r) =>
+          r
+            .trim()
+            .replace(/^\|/, "")
+            .replace(/\|$/, "")
+            .split("|")
+            .map((c) => c.trim());
+
+        const headers = parseRow(line);
+        i += 2; // skip header & separator
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const htr = document.createElement("tr");
+        headers.forEach((h) => {
+          const th = document.createElement("th");
+          th.appendChild(createInlineFragment(h));
+          htr.appendChild(th);
+        });
+        thead.appendChild(htr);
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        while (i < lines.length && lines[i].trim().startsWith("|")) {
+          const cols = parseRow(lines[i]);
+          const tr = document.createElement("tr");
+          headers.forEach((_, idx) => {
+            const td = document.createElement("td");
+            td.appendChild(createInlineFragment(cols[idx] || ""));
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+          i++;
+        }
+        table.appendChild(tbody);
+        container.appendChild(table);
+        continue;
+      }
+
+      // Bullet list
+      if (/^\s*[-*]\s+/.test(line)) {
+        const ul = document.createElement("ul");
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          const li = document.createElement("li");
+          li.appendChild(createInlineFragment(lines[i].replace(/^\s*[-*]\s+/, "")));
+          ul.appendChild(li);
+          i++;
+        }
+        container.appendChild(ul);
+        continue;
+      }
+
+      // Headings
+      const hMatch = line.match(/^(#{1,3})\s+(.*)$/);
+      if (hMatch) {
+        const h = document.createElement(`h${hMatch[1].length}`);
+        h.appendChild(createInlineFragment(hMatch[2]));
+        container.appendChild(h);
+        i++;
+        continue;
+      }
+
+      if (!line.trim()) {
+        i++;
+        continue;
+      }
+
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !lines[i].trim().startsWith("```") &&
+        !lines[i].trim().startsWith("|") &&
+        !/^\s*[-*]\s+/.test(lines[i]) &&
+        !/^#{1,3}\s+/.test(lines[i])
+      ) {
+        pLines.push(lines[i]);
+        i++;
+      }
+      const p = document.createElement("p");
+      pLines.forEach((pl, idx) => {
+        if (idx > 0) p.appendChild(document.createElement("br"));
+        p.appendChild(createInlineFragment(pl));
+      });
+      container.appendChild(p);
+    }
+  }
+
   function createAssistantTurn() {
     const card = document.createElement("div");
     card.className = "msg assistant";
     const role = document.createElement("div");
     role.className = "msg-role";
     role.textContent = "Nemo";
+
+    const activityBox = document.createElement("details");
+    activityBox.className = "activity-box";
+    const activitySummary = document.createElement("summary");
+    activitySummary.className = "activity-summary";
+    const activityDot = document.createElement("span");
+    activityDot.className = "activity-dot running";
+    const activityLabel = document.createElement("span");
+    activityLabel.textContent = "Starting...";
+    activitySummary.append(activityDot, activityLabel);
+
+    const activityBody = document.createElement("div");
+    activityBody.className = "activity-body";
 
     const reasoningDetails = document.createElement("details");
     reasoningDetails.className = "reasoning-box hidden";
@@ -137,21 +291,29 @@
     const toolList = document.createElement("div");
     toolList.className = "tool-list";
 
+    activityBody.append(reasoningDetails, toolList);
+    activityBox.append(activitySummary, activityBody);
+
     const content = document.createElement("div");
     content.className = "msg-content";
 
-    card.append(role, reasoningDetails, toolList, content);
+    card.append(role, activityBox, content);
     chatLog.appendChild(card);
     syncHeroVisibility();
     scrollToBottom();
 
     return {
       card,
+      activityBox,
+      activityDot,
+      activityLabel,
       reasoningDetails,
       reasoningText,
       toolList,
       content,
+      rawContent: "",
       toolCards: [],
+      startedAt: performance.now(),
     };
   }
 
@@ -163,8 +325,16 @@
         appendUserMessage(m.content || "");
       } else if (m.role === "assistant") {
         const turn = createAssistantTurn();
-        turn.content.textContent = m.content || "";
-        for (const tc of m.tool_calls || []) {
+        turn.activityDot.classList.remove("running");
+        turn.rawContent = m.content || "";
+        renderMarkdownInto(turn.content, turn.rawContent);
+        const toolCalls = m.tool_calls || [];
+        if (toolCalls.length === 0) {
+          turn.activityBox.classList.add("hidden");
+        } else {
+          turn.activityLabel.textContent = `Ran ${toolCalls.length} tool call(s) (click to inspect)`;
+        }
+        for (const tc of toolCalls) {
           const fn = tc.function || {};
           const tcCard = document.createElement("div");
           tcCard.className = "tool-card";
@@ -375,6 +545,9 @@
       } else if (ev.type === "step") {
         stepPill.textContent = `Step ${ev.step}/${ev.max_steps}`;
         setStatus("");
+        if (activeTurn) {
+          activeTurn.activityLabel.textContent = `Step ${ev.step}/${ev.max_steps} • Thinking...`;
+        }
       } else if (ev.type === "reasoning") {
         if (!activeTurn) activeTurn = createAssistantTurn();
         activeTurn.reasoningDetails.classList.remove("hidden");
@@ -382,10 +555,12 @@
         scrollToBottom();
       } else if (ev.type === "content") {
         if (!activeTurn) activeTurn = createAssistantTurn();
-        activeTurn.content.textContent += ev.delta || "";
+        activeTurn.rawContent += ev.delta || "";
+        renderMarkdownInto(activeTurn.content, activeTurn.rawContent);
         scrollToBottom();
       } else if (ev.type === "tool_start") {
         if (!activeTurn) activeTurn = createAssistantTurn();
+        activeTurn.activityLabel.textContent = `Running ${ev.tool}... (${activeTurn.toolCards.length + 1})`;
         const card = document.createElement("div");
         card.className = "tool-card";
         const hdr = document.createElement("div");
@@ -418,6 +593,20 @@
         setStatus(ev.message || "");
       } else if (ev.type === "turn_end") {
         setRunning(false);
+        if (activeTurn) {
+          activeTurn.activityDot.classList.remove("running");
+          const secs = ((performance.now() - activeTurn.startedAt) / 1000).toFixed(1);
+          const count = activeTurn.toolCards.length;
+          if (count === 0 && activeTurn.reasoningDetails.classList.contains("hidden")) {
+            activeTurn.activityBox.classList.add("hidden");
+          } else {
+            activeTurn.activityLabel.textContent =
+              count > 0
+                ? `Completed in ${secs}s • ${count} tool call(s) (click to inspect)`
+                : `Thought for ${secs}s (click to inspect)`;
+          }
+          activeTurn.activityBox.open = false;
+        }
         activeTurn = null;
         if (ev.stopped_reason && ev.stopped_reason !== "completed") {
           setStatus(`Turn stopped: ${ev.stopped_reason}`);
@@ -427,6 +616,10 @@
         refreshSessions();
       } else if (ev.type === "error") {
         setRunning(false);
+        if (activeTurn) {
+          activeTurn.activityDot.classList.remove("running");
+          activeTurn.activityLabel.textContent = "Failed";
+        }
         activeTurn = null;
         setStatus(`Error: ${ev.message}`);
       }

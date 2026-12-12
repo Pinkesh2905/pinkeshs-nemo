@@ -50,7 +50,7 @@ def build_builtin_tools(
 
     def _preflight_path(args: dict[str, Any], default: str | None = None) -> str | None:
         raw = args.get("path")
-        if raw is None:
+        if raw is None or (default is not None and not str(raw).strip()):
             if default is None:
                 return "Error: 'path' argument is required."
             raw = default
@@ -74,7 +74,7 @@ def build_builtin_tools(
         return None
 
     async def list_dir(args: dict[str, Any]) -> str:
-        raw_path = str(args.get("path") or ".")
+        raw_path = str(args.get("path") or "").strip() or "."
         target = safety.resolve_path(raw_path)
         if not target.exists():
             return f"Error: path does not exist: {target}"
