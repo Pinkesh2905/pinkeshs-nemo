@@ -49,9 +49,9 @@ def _candidate_env_files() -> list[Path]:
 def load_env_files() -> None:
     """Load non-empty KEY=VALUE entries from .env into os.environ without overriding."""
     for env_path in _candidate_env_files():
-        if not env_path.is_file():
-            continue
         try:
+            if not env_path.is_file():
+                continue
             lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue

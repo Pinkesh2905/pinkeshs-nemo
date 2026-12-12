@@ -11,7 +11,9 @@ import os
 from pathlib import Path
 import signal
 import sys
+import threading
 from typing import Any
+import webbrowser
 
 from nemo import __version__
 from nemo.agent import AgentCallbacks, AgentSession, format_tool_preview
@@ -175,6 +177,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sess_delete.add_argument("session_id", help="Session ID or unique prefix.")
     sess_purge = sess_sub.add_parser("purge", help="Delete ALL saved sessions from nemo.db.")
     sess_purge.add_argument("--yes", action="store_true", help="Skip confirmation prompt.")
+
+    web_p = sub.add_parser("web", parents=[common], help="Start the local Web UI on 127.0.0.1.")
+    web_p.add_argument("--port", type=int, default=None, help="Port to bind on 127.0.0.1 (default 8765).")
+    web_p.add_argument("--open", action="store_true", help="Open the Web UI in your browser.")
+    web_p.add_argument("--no-open", action="store_true", help="Do not automatically open a browser tab.")
 
     return parser
 
@@ -613,6 +620,42 @@ def _cmd_sessions(args: argparse.Namespace, style: ConsoleStyle) -> int:
     return 1
 
 
+def _cmd_web(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    import uvicorn
+    from nemo.web.server import create_app, ensure_web_token
+
+    cfg, token = ensure_web_token()
+    if getattr(args, "model", None):
+        cfg.model = args.model
+    if getattr(args, "mode", None):
+        cfg.mode = args.mode
+    if getattr(args, "no_thinking", False):
+        cfg.enable_thinking = False
+    if getattr(args, "dir", None):
+        cfg.allowed_roots = [str(Path(d).expanduser().resolve()) for d in args.dir]
+    if getattr(args, "port", None):
+        cfg.web_port = int(args.port)
+
+    # Strictly bind to 127.0.0.1 only.
+    host = "127.0.0.1"
+    port = cfg.web_port
+    url = f"http://{host}:{port}/?token={token}"
+
+    print(style.bold(f"Nemo Web UI v{__version__}"))
+    print(style.green(f"Open: {url}"))
+    print(style.dim(f"Roots: {', '.join(str(r) for r in cfg.resolved_roots())}"))
+    if not get_api_key():
+        print(style.yellow("Warning: NVIDIA_API_KEY is not set yet. Set it via `nemo login` or .env."))
+
+    should_open = bool(getattr(args, "open", False)) or not bool(getattr(args, "no_open", False))
+    if should_open:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+
+    app = create_app(config=cfg)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the `nemo` CLI."""
     _configure_utf8_streams()
@@ -631,6 +674,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_skills(args, style)
     if cmd == "sessions":
         return _cmd_sessions(args, style)
+    if cmd == "web":
+        return _cmd_web(args, style)
     if cmd == "doctor":
         return asyncio.run(
             _cmd_doctor(

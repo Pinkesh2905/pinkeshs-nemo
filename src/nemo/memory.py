@@ -26,9 +26,12 @@ def get_memory_md_path() -> Path:
 def load_memory_text(path: Path | None = None, max_chars: int = 6000) -> str:
     """Read persistent user memory from memory.md if present."""
     mem_path = path or get_memory_md_path()
-    if not mem_path.is_file():
+    try:
+        if not mem_path.is_file():
+            return ""
+        text = mem_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
         return ""
-    text = mem_path.read_text(encoding="utf-8", errors="replace").strip()
     if len(text) > max_chars:
         return text[:max_chars] + "\n...[memory truncated]"
     return text
