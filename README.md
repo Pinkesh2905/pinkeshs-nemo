@@ -1,14 +1,138 @@
-# Nemo (`nemo-agent`)
+# Pinkesh's Nemo (`nemo-agent`)
 
-Personal local AI agent powered by NVIDIA Nemotron (`build.nvidia.com`).
+A local-first, security-hardened personal AI agent powered by **NVIDIA Nemotron** (`build.nvidia.com`), featuring a **FastAPI + WebSocket Web UI**, **Windows CLI**, **MCP (Model Context Protocol)** orchestration, **signed-in Chrome automation**, **SQLite session persistence**, and **code-enforced safety guards**.
 
-> Under active phased development. Full setup and usage documentation will be expanded as phases complete.
+---
 
-## Quick Start (Development)
+## Highlights
 
+- **Streaming Nemotron Engine (`src/nemo/llm.py`, `src/nemo/ratelimit.py`)**
+  - Async OpenAI-compatible client (`nvidia/nemotron-3.5-lightning-30b-a3b` default, `nvidia/nemotron-3-super-120b-a12b` alternative) with live `reasoning_content` + `content` streaming and split tool-call delta assembly.
+  - Configurable thinking presets (`Off`, `Fast`, `Balanced`, `Deep`) and a shared async **40 RPM sliding-window + minimum-gap rate limiter** with exponential `429` backoff across all CLI & web sessions.
+- **Defense-in-Depth Safety (`src/nemo/safety.py`, `src/nemo/audit.py`)**
+  - **Read-only by default:** Write tools (`write_file`, `run_command`, mutating MCP/browser tools) are omitted from model tool schemas in `readonly` mode and rejected in code if invoked.
+  - **Explicit per-action approval:** Writes, commands, and risky browser clicks (`Rerun`, `Start`, `Delete`, `Save`, `+`, etc.) require interactive `y/N` confirmation in CLI or an **Approve / Deny** modal in the Web UI.
+  - **Path & URL confinement:** Resolves `..` and symlink/junction escapes against allowed root directories; restricts browser navigation to an explicit host allowlist (`clappia.com`, `app.vezapp.com` + subdomains).
+  - **Append-only audit log:** Every tool authorization decision (`allowed`, `approved`, `denied`, `blocked`) is recorded with secret redaction in `%APPDATA%\nemo\audit.jsonl`.
+- **MCP + Real Chrome Control (`src/nemo/mcp_manager.py`, `mcp_servers.json`)**
+  - Claude Desktop-compatible `mcpServers` config with `mcp` 1.x/2.x SDK compatibility, minimal per-server environment isolation, and lazy startup (`playwright` connects only on browser/web intent).
+  - Drives your existing signed-in Chrome profile (`--extension --profile-dir-name="Profile 2"`) via `@playwright/mcp@latest`.
+- **Context Compaction & Hot-Reloading Skills (`src/nemo/agent.py`, `src/nemo/skills.py`)**
+  - Keeps only the last 3 full tool outputs in context, truncates oversized outputs, and auto-summarizes long histories when crossing `history_char_budget`.
+  - Indexes markdown skills from `skills\*.md` with hot-reload and on-demand `load_skill(name)`.
+- **Persistent Sessions & Memory (`src/nemo/memory.py`)**
+  - SQLite session history (`%APPDATA%\nemo\nemo.db`) with list, search, resume, delete, and purge.
+  - Plain-text persistent notes (`%APPDATA%\nemo\memory.md`) updated via `/remember <note>`.
+- **Local Web UI (`src/nemo/web/`)**
+  - FastAPI + WebSocket server bound strictly to `127.0.0.1:8765`, protected by a generated access token (`?token=` + `HttpOnly` cookie) and WebSocket `Origin` validation.
+  - Zero-build static HTML/CSS/JS SPA with `60ms` WebSocket delta batching, `requestAnimationFrame` rendering, collapsible tool/reasoning traces, live `x/40 RPM` meter, `Stop` cancellation, model/thinking/mode selectors, and approval modals.
+
+---
+
+## Architecture
+
+```text
+C:\Projects\nemotron-agent\
+├── pyproject.toml              # Package metadata & `nemo` console entry point
+├── mcp_servers.json            # MCP server registry (Playwright enabled, sample servers ready)
+├── skills\                     # Markdown skill procedures (hot-reloaded)
+├── src\nemo\
+│   ├── config.py               # %APPDATA%\nemo\config.toml + .env + keyring credential lookup
+│   ├── ratelimit.py            # Shared 40 RPM limiter + 429 exponential backoff
+│   ├── llm.py                  # Async streaming Nemotron client + tool-call assembly
+│   ├── safety.py               # Modes, path/symlink confinement, URL allowlist, click guard
+│   ├── tools\builtin.py        # list_dir, read_file, write_file, run_command
+│   ├── mcp_manager.py          # Lazy MCP lifecycle, Windows cmd/npx spawning, 1.x/2.x compat
+│   ├── skills.py               # Skill index, frontmatter parser, load_skill tool
+│   ├── memory.py               # SQLite session store + memory.md
+│   ├── audit.py                # Redacted JSONL audit logger
+│   ├── agent.py                # Async tool loop, compaction, auto-summarization
+│   ├── doctor.py               # Environment, Chrome profile/extension, MCP & API diagnostics
+│   ├── cli.py                  # Global `nemo` CLI commands
+│   └── web\                    # FastAPI + WebSocket server & static SPA
+└── tests\                      # Pytest suite (28 unit & integration tests)
+```
+
+---
+
+## Setup (Windows PowerShell)
+
+### 1. Prerequisites
+- Python 3.10+
+- Node.js & `npx` (for `@playwright/mcp` and Node-based MCP servers)
+- Google Chrome with the **Playwright MCP Bridge** extension (`mmlmfjhmonkocbjadbfplnigmagldckm`) for browser tasks
+
+### 2. Install
 ```powershell
+git clone https://github.com/Pinkesh2905/pinkeshs-nemo.git
+cd pinkeshs-nemo
+python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-nemo doctor
-nemo
 ```
+
+### 3. Configure API Key
+Choose any of these (checked in priority order):
+- **Environment variable:** `$env:NVIDIA_API_KEY="nvapi-..."`
+- **Local `.env` file (gitignored):**
+  ```powershell
+  Copy-Item .env.example .env
+  # Paste your key from https://build.nvidia.com into .env
+  ```
+- **Windows Credential Manager:**
+  ```powershell
+  nemo login
+  ```
+
+### 4. Run Diagnostics
+```powershell
+nemo doctor
+```
+Verifies Python/packages, Node.js/`npx`, `config.toml`, Chrome profiles + Playwright extension, skills, MCP server startup, and NVIDIA API reachability.
+
+---
+
+## Usage
+
+```powershell
+# Interactive CLI chat in a specific allowed folder
+nemo --dir C:\Projects\agent-test
+
+# One-shot CLI task
+nemo run --dir C:\Projects\agent-test "List files and summarize sample.txt"
+
+# Launch the local Web UI (http://127.0.0.1:8765/?token=...)
+nemo web --dir C:\Projects\agent-test
+
+# Manage skills, config, and saved sessions
+nemo skills list
+nemo config show
+nemo config set model nvidia/nemotron-3-super-120b-a12b
+nemo sessions list
+nemo sessions resume <id-or-prefix>
+nemo sessions search "<query>"
+nemo sessions purge
+```
+
+### Interactive Chat Commands
+- `/mode readonly|edit` — toggle read-only vs approval-gated edit mode
+- `/remember <note>` — save a persistent note to `memory.md`
+- `/memory` — display `memory.md`
+- `/skills` — list available skills
+- `/clear` — reset current conversation turns
+
+---
+
+## Running Tests
+
+```powershell
+.\venv\Scripts\pytest.exe -v
+```
+
+Covers rate limiting (`<= 40` calls/60s & 429 backoff), split tool-call stream assembly, path/symlink escape rejection, URL allowlist & dangerous-click guards, prompt-injection defense, context compaction, MCP `1.x`/`2.x` readonly tool filtering, SQLite sessions & audit log redaction, and WebSocket token/`Origin`/approval flows.
+
+---
+
+## License
+
+[MIT](LICENSE)

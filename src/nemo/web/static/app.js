@@ -166,6 +166,7 @@
     let i = 0;
 
     while (i < lines.length) {
+      const startI = i;
       const line = lines[i];
 
       if (line.trim().startsWith("```")) {
@@ -254,9 +255,22 @@
         continue;
       }
 
-      const hMatch = line.match(/^(#{1,3})\s+(.*)$/);
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const ol = document.createElement("ol");
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          const li = document.createElement("li");
+          li.appendChild(createInlineFragment(lines[i].replace(/^\s*\d+\.\s+/, "")));
+          ol.appendChild(li);
+          i++;
+        }
+        container.appendChild(ol);
+        continue;
+      }
+
+      const hMatch = line.match(/^(#{1,6})\s+(.*)$/);
       if (hMatch) {
-        const h = document.createElement(`h${hMatch[1].length}`);
+        const level = Math.min(3, hMatch[1].length);
+        const h = document.createElement(`h${level}`);
         h.appendChild(createInlineFragment(hMatch[2]));
         container.appendChild(h);
         i++;
@@ -269,14 +283,25 @@
       }
 
       const pLines = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() &&
-        !lines[i].trim().startsWith("```") &&
-        !lines[i].trim().startsWith("|") &&
-        !/^\s*[-*]\s+/.test(lines[i]) &&
-        !/^#{1,3}\s+/.test(lines[i])
-      ) {
+      while (i < lines.length) {
+        const cur = lines[i];
+        const trimmed = cur.trim();
+        if (!trimmed) break;
+        if (pLines.length > 0) {
+          if (
+            trimmed.startsWith("```") ||
+            trimmed.startsWith("|") ||
+            /^\s*[-*]\s+/.test(cur) ||
+            /^\s*\d+\.\s+/.test(cur) ||
+            /^#{1,6}\s+/.test(cur)
+          ) {
+            break;
+          }
+        }
+        pLines.push(cur);
+        i++;
+      }
+      if (pLines.length === 0 && i === startI) {
         pLines.push(lines[i]);
         i++;
       }

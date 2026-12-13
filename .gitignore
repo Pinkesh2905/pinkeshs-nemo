@@ -12,6 +12,7 @@ build/
 # Secrets & environment
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 
