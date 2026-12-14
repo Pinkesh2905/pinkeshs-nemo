@@ -849,3 +849,18 @@ html, body {
   .quick-cards { grid-template-columns: 1fr; }
   .hero-greeting, .hero-subtitle { font-size: 24px; }
 }
+
+.embed-mode .brand-heading { display: none; }
+.embed-mode .topbar { padding: 8px 10px; }
+.embed-mode .hero-logo-img { width: 76px; }
+.embed-mode .hero-greeting, .embed-mode .hero-subtitle { font-size: 21px; }
+.embed-mode .quick-cards { grid-template-columns: 1fr; }
+.embed-mode .icon-rail { width: 46px; padding: 10px 4px; }
+.embed-mode .side-drawer:not(.collapsed) {
+  position: fixed;
+  left: 46px;
+  top: 0;
+  bottom: 0;
+  z-index: 40;
+  box-shadow: var(--shadow-md);
+}

@@ -117,6 +117,7 @@ class NemoConfig:
     allowed_hosts: list[str] = field(
         default_factory=lambda: ["clappia.com", "app.vezapp.com"]
     )
+    allowed_extension_ids: list[str] = field(default_factory=list)
     chrome_profile: str = "Profile 2"
     skills_dir: str = ""
     mcp_config_path: str = ""
@@ -154,7 +155,7 @@ _INT_FIELDS = {
 }
 _FLOAT_FIELDS = {"temperature", "top_p", "min_request_gap"}
 _BOOL_FIELDS = {"enable_thinking"}
-_LIST_FIELDS = {"allowed_roots", "allowed_hosts"}
+_LIST_FIELDS = {"allowed_roots", "allowed_hosts", "allowed_extension_ids"}
 _SETTABLE_FIELDS = set(NemoConfig.__dataclass_fields__.keys()) - {"web_token"}
 
 

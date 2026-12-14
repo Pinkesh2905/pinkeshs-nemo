@@ -201,6 +201,15 @@ def _build_parser() -> argparse.ArgumentParser:
     web_p.add_argument("--port", type=int, default=None, help="Port to bind on 127.0.0.1 (default 8765).")
     web_p.add_argument("--open", action="store_true", help="Open the Web UI in your browser.")
     web_p.add_argument("--no-open", action="store_true", help="Do not automatically open a browser tab.")
+    web_p.add_argument("--show-token", action="store_true", help="Print the local Web UI URL & access token and exit.")
+
+    ext_p = sub.add_parser("extension", parents=[common], help="Manage Chrome Side Panel extension IDs.")
+    ext_sub = ext_p.add_subparsers(dest="extension_action")
+    ext_sub.add_parser("list", help="List allowed Chrome extension IDs.")
+    ext_allow = ext_sub.add_parser("allow", help="Allow a Chrome extension ID for Side Panel origin checks.")
+    ext_allow.add_argument("extension_id", help="32-character Chrome extension ID from chrome://extensions.")
+    ext_rm = ext_sub.add_parser("remove", help="Remove an allowed Chrome extension ID.")
+    ext_rm.add_argument("extension_id", help="Chrome extension ID to remove.")
 
     tray_p = sub.add_parser("tray", parents=[common], help="Run Web UI with lightweight system tray icon and hotkey.")
     tray_p.add_argument("--hotkey", default="Ctrl+Alt+N", help="Global hotkey to open Nemo (default Ctrl+Alt+N).")
@@ -687,6 +696,10 @@ def _cmd_web(args: argparse.Namespace, style: ConsoleStyle) -> int:
     host = "127.0.0.1"
     port = cfg.web_port
     url = f"http://{host}:{port}/?token={token}"
+    if getattr(args, "show_token", False):
+        print(f"URL:   {url}")
+        print(f"Token: {token}")
+        return 0
     should_open = bool(getattr(args, "open", False)) or not bool(getattr(args, "no_open", False))
 
     if is_port_listening(host, port):
@@ -840,6 +853,42 @@ def _cmd_shortcut(args: argparse.Namespace, style: ConsoleStyle) -> int:
     return 1
 
 
+def _cmd_extension(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    from nemo.config import save_config
+
+    cfg = load_config()
+    action = getattr(args, "extension_action", None) or "list"
+    if action == "list":
+        if not cfg.allowed_extension_ids:
+            print("No allowed Chrome extension IDs configured.")
+            print(style.dim(f"Extension folder: {Path(__file__).resolve().parents[2] / 'chrome-extension'}"))
+            return 0
+        for eid in cfg.allowed_extension_ids:
+            print(eid)
+        return 0
+    if action == "allow":
+        eid = str(args.extension_id).strip().lower()
+        if not eid:
+            print(style.red("Error: extension ID cannot be empty."))
+            return 1
+        if eid not in cfg.allowed_extension_ids:
+            cfg.allowed_extension_ids.append(eid)
+            save_config(cfg)
+        print(style.green(f"Allowed Chrome extension ID: {eid}"))
+        return 0
+    if action == "remove":
+        eid = str(args.extension_id).strip().lower()
+        before = len(cfg.allowed_extension_ids)
+        cfg.allowed_extension_ids = [x for x in cfg.allowed_extension_ids if x != eid]
+        if len(cfg.allowed_extension_ids) == before:
+            print(style.dim(f"Extension ID {eid} was not in allowed_extension_ids."))
+            return 0
+        save_config(cfg)
+        print(style.green(f"Removed Chrome extension ID: {eid}"))
+        return 0
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the `nemo` CLI."""
     _configure_utf8_streams()
@@ -860,6 +909,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_sessions(args, style)
     if cmd == "web":
         return _cmd_web(args, style)
+    if cmd == "extension":
+        return _cmd_extension(args, style)
     if cmd == "tray":
         return _cmd_tray(args, style)
     if cmd == "service":

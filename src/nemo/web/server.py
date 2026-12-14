@@ -139,17 +139,25 @@ def ensure_web_token(config_path: Path | None = None) -> tuple[NemoConfig, str]:
     return cfg, cfg.web_token
 
 
-def is_allowed_origin(origin: str | None, expected_port: int | None = None) -> bool:
-    """Validate that a browser Origin header comes from localhost / 127.0.0.1."""
+def is_allowed_origin(
+    origin: str | None,
+    expected_port: int | None = None,
+    allowed_extension_ids: list[str] | None = None,
+) -> bool:
+    """Validate that a browser Origin header comes from localhost or an allowed extension."""
     if origin is None:
         return True
     cleaned = origin.strip()
     if not cleaned or cleaned.lower() == "null":
         return False
     parsed = urlparse(cleaned)
-    if (parsed.scheme or "").lower() not in {"http", "https"}:
-        return False
+    scheme = (parsed.scheme or "").lower()
     host = (parsed.hostname or "").lower()
+    if scheme == "chrome-extension":
+        allowed = {eid.strip().lower() for eid in (allowed_extension_ids or []) if eid.strip()}
+        return bool(host and host in allowed)
+    if scheme not in {"http", "https"}:
+        return False
     if host not in {"127.0.0.1", "localhost"}:
         return False
     if expected_port is not None and parsed.port is not None and parsed.port != expected_port:
@@ -255,6 +263,34 @@ def create_app(
     app = FastAPI(title="Pinkesh's Nemo", version=__version__, lifespan=lifespan)
     app.state.deps = deps
 
+    @app.middleware("http")
+    async def _extension_cors_and_csp(request: Request, call_next: Any) -> Response:
+        origin = request.headers.get("origin")
+        is_ext_origin = False
+        if origin:
+            parsed_orig = urlparse(origin.strip())
+            if (parsed_orig.scheme or "").lower() == "chrome-extension":
+                is_ext_origin = is_allowed_origin(
+                    origin,
+                    expected_port=deps.config.web_port,
+                    allowed_extension_ids=deps.config.allowed_extension_ids,
+                )
+        if request.method == "OPTIONS" and is_ext_origin and origin:
+            return Response(
+                status_code=204,
+                headers={
+                    "Access-Control-Allow-Origin": origin,
+                    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Nemo-Token",
+                    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+                    "Vary": "Origin",
+                },
+            )
+        response = await call_next(request)
+        if is_ext_origin and origin:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+        return response
+
     @app.get("/", response_class=HTMLResponse)
     async def index(
         request: Request,
@@ -263,6 +299,9 @@ def create_app(
         _require_http_token(request, deps.token, token_param=token_q)
         html_path = STATIC_DIR / "index.html"
         resp = HTMLResponse(html_path.read_text(encoding="utf-8"))
+        resp.headers["Content-Security-Policy"] = (
+            "frame-ancestors 'self' chrome-extension://*"
+        )
         resp.set_cookie(
             key=TOKEN_COOKIE_NAME,
             value=deps.token,
@@ -364,7 +403,11 @@ def create_app(
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
         origin = websocket.headers.get("origin")
-        if not is_allowed_origin(origin, expected_port=deps.config.web_port):
+        if not is_allowed_origin(
+            origin,
+            expected_port=deps.config.web_port,
+            allowed_extension_ids=deps.config.allowed_extension_ids,
+        ):
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
 

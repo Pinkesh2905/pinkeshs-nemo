@@ -60,6 +60,33 @@
   let renderTimer = null;
   let rafScheduled = false;
   let lastMarkdownRenderAt = 0;
+  let activeTabContext = null;
+
+  const pageParams = new URLSearchParams(window.location.search);
+  const pageToken = pageParams.get("token") || "";
+  const isEmbedMode = pageParams.get("embed") === "1";
+
+  if (isEmbedMode) {
+    document.body.classList.add("embed-mode");
+    sideDrawer.classList.add("collapsed");
+  }
+
+  function apiFetch(url, opts = {}) {
+    const headers = new Headers(opts.headers || {});
+    if (pageToken) headers.set("X-Nemo-Token", pageToken);
+    return fetch(url, { ...opts, headers });
+  }
+
+  window.addEventListener("message", (event) => {
+    if (!event.origin || !event.origin.startsWith("chrome-extension://")) return;
+    const msg = event.data;
+    if (!msg || msg.type !== "nemo_tab_context") return;
+    if (msg.attach && msg.url) {
+      activeTabContext = { url: String(msg.url), title: String(msg.title || "") };
+    } else {
+      activeTabContext = null;
+    }
+  });
 
   function syncHeroVisibility() {
     heroWelcome.classList.toggle("hidden", chatLog.children.length > 0);
@@ -488,7 +515,7 @@
   }
 
   async function refreshHealth() {
-    const res = await fetch("/api/health");
+    const res = await apiFetch("/api/health");
     if (!res.ok) return;
     const data = await res.json();
     if (Array.isArray(data.allowed_roots) && data.allowed_roots.length) {
@@ -498,7 +525,7 @@
   }
 
   async function refreshSessions() {
-    const res = await fetch("/api/sessions");
+    const res = await apiFetch("/api/sessions");
     if (!res.ok) return;
     const data = await res.json();
     sessionListEl.innerHTML = "";
@@ -518,7 +545,7 @@
       del.title = "Delete session";
       del.addEventListener("click", async (e) => {
         e.stopPropagation();
-        await fetch(`/api/sessions/${encodeURIComponent(s.id)}`, { method: "DELETE" });
+        await apiFetch(`/api/sessions/${encodeURIComponent(s.id)}`, { method: "DELETE" });
         refreshSessions();
       });
       li.append(title, del);
@@ -527,14 +554,14 @@
   }
 
   async function refreshMemory() {
-    const res = await fetch("/api/memory");
+    const res = await apiFetch("/api/memory");
     if (!res.ok) return;
     const data = await res.json();
     memoryPreview.textContent = data.text || "(empty)";
   }
 
   async function refreshAudit() {
-    const res = await fetch("/api/audit?limit=30");
+    const res = await apiFetch("/api/audit?limit=30");
     if (!res.ok) return;
     const data = await res.json();
     auditListEl.innerHTML = "";
@@ -620,10 +647,15 @@
     appendUserMessage(cleaned);
     activeTurn = createAssistantTurn();
     setRunning(true);
+    let promptPayload = cleaned;
+    if (activeTabContext && activeTabContext.url && !cleaned.includes(activeTabContext.url)) {
+      const titlePart = activeTabContext.title ? `${activeTabContext.title} — ` : "";
+      promptPayload = `[Active Chrome tab: ${titlePart}${activeTabContext.url}]\n\n${cleaned}`;
+    }
     ws.send(
       JSON.stringify({
         type: "chat",
-        text: cleaned,
+        text: promptPayload,
         mode: modeSelect.value,
         model: modelSelect.value,
         thinking: thinkingSelect.value,
@@ -832,7 +864,7 @@
     e.preventDefault();
     const note = memoryInput.value.trim();
     if (!note) return;
-    const res = await fetch("/api/memory", {
+    const res = await apiFetch("/api/memory", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: note }),

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pinkesh's Nemo</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="ext-topbar">
+      <div class="ext-brand">
+        <img class="ext-logo" src="icons/icon48.png" alt="Nemo" width="22" height="22" />
+        <span class="ext-title">Pinkesh's Nemo</span>
+      </div>
+
+      <div class="ext-controls">
+        <label class="tab-toggle" title="Attach the current Chrome tab URL and title to your prompts">
+          <input id="include-tab-toggle" type="checkbox" checked />
+          <span class="toggle-track" aria-hidden="true"></span>
+          <span class="toggle-label">Include tab</span>
+        </label>
+        <span id="tab-pill" class="tab-pill" title="Active Chrome tab">No tab</span>
+        <button id="settings-btn" class="icon-btn" type="button" title="Connection settings" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="ext-stage">
+      <section id="setup-panel" class="setup-panel">
+        <div class="setup-card">
+          <div class="setup-hero">
+            <img src="icons/icon128.png" alt="Nemo" width="44" height="44" />
+            <div>
+              <h1>Connect <span class="nemo-underline">Nemo</span></h1>
+              <p>Run Pinkesh's Nemo right beside your active Chrome tab.</p>
+            </div>
+          </div>
+
+          <div class="setup-step">
+            <div class="step-badge">1</div>
+            <div class="step-body">
+              <div class="step-title">Allow this extension ID (one-time)</div>
+              <p class="step-hint">Run this in PowerShell so Nemo accepts WebSocket &amp; API requests from Chrome:</p>
+              <div class="code-row">
+                <code id="allow-cmd-code">nemo extension allow ...</code>
+                <button id="copy-allow-btn" class="mini-btn" type="button">Copy</button>
+              </div>
+              <div class="ext-id-meta">
+                Extension ID: <code id="ext-id-code">...</code>
+                <button id="copy-id-btn" class="link-btn" type="button">Copy ID</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="setup-step">
+            <div class="step-badge">2</div>
+            <div class="step-body">
+              <div class="step-title">Paste your local access token</div>
+              <p class="step-hint">Get it in PowerShell with:</p>
+              <div class="code-row">
+                <code>nemo web --show-token</code>
+                <button id="copy-token-cmd-btn" class="mini-btn" type="button">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <form id="connect-form" class="connect-form">
+            <label class="field">
+              <span>Server URL</span>
+              <input id="server-url-input" type="url" value="http://127.0.0.1:8765" required />
+            </label>
+            <label class="field">
+              <span>Access Token</span>
+              <input id="token-input" type="password" placeholder="Paste web_token from nemo web --show-token" autocomplete="off" required />
+            </label>
+
+            <p id="status-msg" class="status-msg" hidden></p>
+
+            <div class="form-actions">
+              <button id="connect-btn" class="primary-btn" type="submit">Test &amp; Connect</button>
+              <button id="close-settings-btn" class="secondary-btn" type="button" hidden>Back to Chat</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <iframe id="nemo-frame" title="Pinkesh's Nemo" hidden></iframe>
+    </main>
+
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

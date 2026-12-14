@@ -237,3 +237,121 @@ def test_web_approval_flow_approve_and_deny(tmp_path: Path) -> None:
     audit_records = audit.read_recent()
     decisions = [(r["tool"], r["decision"]) for r in audit_records]
     assert decisions == [("write_file", "approved"), ("write_file", "denied")]
+
+
+def test_chrome_extension_origin_cors_csp_and_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from nemo.cli import main as cli_main
+    from nemo.config import load_config
+
+    allowed_id = "abcdefghijklmnopabcdefghijklmnop"
+    unknown_id = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+
+    assert is_allowed_origin(f"chrome-extension://{allowed_id}", expected_port=8765) is False
+    assert (
+        is_allowed_origin(
+            f"chrome-extension://{allowed_id}",
+            expected_port=8765,
+            allowed_extension_ids=[allowed_id],
+        )
+        is True
+    )
+    assert (
+        is_allowed_origin(
+            f"chrome-extension://{unknown_id}",
+            expected_port=8765,
+            allowed_extension_ids=[allowed_id],
+        )
+        is False
+    )
+
+    cfg = NemoConfig(
+        allowed_roots=[str(tmp_path)],
+        web_token="ext-tok-456",
+        web_port=8765,
+        allowed_extension_ids=[allowed_id],
+    )
+    app = create_app(
+        config=cfg,
+        session_store=SessionStore(tmp_path / "nemo.db"),
+        audit_logger=AuditLogger(tmp_path / "audit.jsonl"),
+        memory_path=tmp_path / "memory.md",
+        rate_limiter=SharedRateLimiter(min_gap=0.0),
+        llm_client=NemotronClient(cfg, api_key="k", client=SimpleNamespace()),  # type: ignore[arg-type]
+        disable_mcp=True,
+    )
+
+    allowed_origin = f"chrome-extension://{allowed_id}"
+    unknown_origin = f"chrome-extension://{unknown_id}"
+
+    with TestClient(app) as client:
+        # GET / allows extension iframe embedding via frame-ancestors
+        root_res = client.get("/?token=ext-tok-456&embed=1")
+        assert root_res.status_code == 200
+        csp = root_res.headers.get("content-security-policy", "")
+        assert "frame-ancestors 'self' chrome-extension://*" in csp
+
+        # Clear cookies so /api/health relies purely on X-Nemo-Token header
+        client.cookies.clear()
+        health = client.get(
+            "/api/health",
+            headers={"Origin": allowed_origin, "X-Nemo-Token": "ext-tok-456"},
+        )
+        assert health.status_code == 200
+        assert health.headers.get("access-control-allow-origin") == allowed_origin
+
+        # Unlisted extension origin does not get CORS Allow-Origin
+        health_other = client.get(
+            "/api/health",
+            headers={"Origin": unknown_origin, "X-Nemo-Token": "ext-tok-456"},
+        )
+        assert health_other.headers.get("access-control-allow-origin") is None
+
+        # OPTIONS preflight allowed vs blocked
+        preflight_ok = client.options(
+            "/api/health",
+            headers={"Origin": allowed_origin},
+        )
+        assert preflight_ok.status_code == 204
+        assert preflight_ok.headers.get("access-control-allow-origin") == allowed_origin
+        assert "X-Nemo-Token" in preflight_ok.headers.get("access-control-allow-headers", "")
+
+        preflight_bad = client.options(
+            "/api/health",
+            headers={"Origin": unknown_origin},
+        )
+        assert preflight_bad.status_code in (403, 405)
+        assert preflight_bad.headers.get("access-control-allow-origin") is None
+
+        # Allowed extension origin can connect over WebSocket; unlisted cannot
+        with client.websocket_connect(
+            "/ws?token=ext-tok-456",
+            headers={"Origin": allowed_origin},
+        ) as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+
+        with pytest.raises(Exception):
+            with client.websocket_connect(
+                "/ws?token=ext-tok-456",
+                headers={"Origin": unknown_origin},
+            ):
+                pass
+
+    # CLI extension allow / list / remove round-trip in isolated config
+    cfg_path = tmp_path / "config.toml"
+    monkeypatch.setenv("NEMO_CONFIG_PATH", str(cfg_path))
+    monkeypatch.setenv("NEMO_DATA_DIR", str(tmp_path))
+
+    assert cli_main(["--no-color", "extension", "allow", allowed_id.upper()]) == 0
+    assert load_config(cfg_path).allowed_extension_ids == [allowed_id]
+
+    capsys.readouterr()
+    assert cli_main(["--no-color", "extension", "list"]) == 0
+    assert allowed_id in capsys.readouterr().out
+
+    assert cli_main(["--no-color", "extension", "remove", allowed_id]) == 0
+    assert load_config(cfg_path).allowed_extension_ids == []

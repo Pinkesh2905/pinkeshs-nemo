@@ -155,6 +155,23 @@ Nemo hot-reloads new and edited skill files automatically without restarting.
 
 ---
 
+## Chrome Side Panel Extension
+
+Open **Pinkesh's Nemo** directly in Chrome's Side Panel alongside any webpage (e.g. Clappia / Vezapp) and optionally share the active tab's title & URL with Nemo.
+
+1. Open `chrome://extensions` in Chrome and toggle **Developer mode** ON.
+2. Click **Load unpacked** and select `chrome-extension\` inside this repository.
+3. Copy the Extension ID shown on the card (or from the Nemo side panel setup card) and run in PowerShell:
+
+```powershell
+nemo extension allow <your-extension-id>
+nemo web --show-token
+```
+
+4. Click the Nemo toolbar icon (or press `Alt+Shift+N`), paste the token, and click **Test & Connect**.
+
+---
+
 ## Running Tests
 
 ```powershell
