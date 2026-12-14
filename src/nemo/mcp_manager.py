@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
+import inspect
 import json
 import os
 from pathlib import Path
@@ -13,8 +14,13 @@ import shutil
 import sys
 from typing import Any
 
+import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+try:
+    from mcp.shared.exceptions import MCPError as McpError
+except ImportError:  # pragma: no cover - mcp 1.x fallback
+    from mcp.shared.exceptions import McpError  # type: ignore[no-redef, attr-defined]
 
 from nemo.config import NemoConfig
 from nemo.safety import READ_BROWSER_TOOLS
@@ -283,8 +289,20 @@ class MCPManager:
                 command, args = build_spawn_command(server, self.config)
                 env = build_server_env(server)
                 params = StdioServerParameters(command=command, args=args, env=env or None)
+                stdio_kwargs: dict[str, Any] = {}
+                if "errlog" in inspect.signature(stdio_client).parameters:
+                    needs_devnull = True
+                    if sys.stderr is not None and hasattr(sys.stderr, "fileno"):
+                        try:
+                            sys.stderr.fileno()
+                            needs_devnull = False
+                        except Exception:
+                            needs_devnull = True
+                    if needs_devnull:
+                        err_f = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
+                        stdio_kwargs["errlog"] = err_f
                 read, write = await asyncio.wait_for(
-                    stack.enter_async_context(stdio_client(params)),
+                    stack.enter_async_context(stdio_client(params, **stdio_kwargs)),
                     timeout=timeout,
                 )
                 session = await asyncio.wait_for(
@@ -321,11 +339,7 @@ class MCPManager:
                 _srv: str = server.name,
                 _tool: str = bare_name,
             ) -> str:
-                sess = self._sessions.get(_srv)
-                if sess is None:
-                    return f"Error: MCP server {_srv!r} is not connected."
-                res = await sess.call_tool(_tool, call_args)
-                return extract_result_text(res, max_chars=self.config.max_tool_chars)
+                return await self.call_server_tool(_srv, _tool, call_args)
 
             spec = ToolSpec(
                 name=namespaced,
@@ -337,6 +351,65 @@ class MCPManager:
             self._tools[namespaced] = spec
             specs.append(spec)
         return specs
+
+    async def _drop_server(self, server_name: str) -> None:
+        """Remove and cleanly tear down a dead or stale MCP server session."""
+        self._sessions.pop(server_name, None)
+        stack = self._stacks.pop(server_name, None)
+        if stack is not None:
+            try:
+                await stack.aclose()
+            except BaseException as exc:
+                if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+                    raise
+
+    async def call_server_tool(
+        self, server_name: str, tool_name: str, call_args: dict[str, Any]
+    ) -> str:
+        """Invoke an MCP tool, automatically reconnecting once if the server pipe closed."""
+        for attempt in range(2):
+            sess = self._sessions.get(server_name)
+            if sess is None and attempt == 0:
+                srv = self.servers.get(server_name)
+                if srv is not None and srv.enabled:
+                    async with self._lock:
+                        if server_name not in self._sessions:
+                            await self.start_server(srv, timeout=25.0)
+                    sess = self._sessions.get(server_name)
+
+            if sess is None:
+                return f"Error: MCP server {server_name!r} is not connected."
+
+            try:
+                res = await sess.call_tool(tool_name, call_args)
+                return extract_result_text(res, max_chars=self.config.max_tool_chars)
+            except (
+                McpError,
+                anyio.BrokenResourceError,
+                anyio.ClosedResourceError,
+                ConnectionError,
+                EOFError,
+                OSError,
+            ) as exc:
+                msg = str(exc)
+                is_closed = (
+                    not isinstance(exc, McpError)
+                    or "closed" in msg.lower()
+                    or "broken" in msg.lower()
+                )
+                if attempt == 0 and is_closed:
+                    srv = self.servers.get(server_name)
+                    async with self._lock:
+                        await self._drop_server(server_name)
+                        if srv is not None and srv.enabled:
+                            try:
+                                await self.start_server(srv, timeout=25.0)
+                                continue
+                            except Exception as restart_exc:
+                                return f"Error: MCP server {server_name!r} reconnect failed: {restart_exc}"
+                return f"Error: {msg or type(exc).__name__}"
+
+        return f"Error: MCP server {server_name!r} is unavailable."
 
     async def ensure_started(
         self,

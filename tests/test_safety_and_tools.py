@@ -115,3 +115,42 @@ def test_write_file_and_run_command_require_approval(tmp_path: Path) -> None:
         assert "nemo-ok" in cmd_res
 
     asyncio.run(_run())
+
+
+def test_secret_files_blocked_and_output_redacted(tmp_path: Path) -> None:
+    async def _run() -> None:
+        (tmp_path / ".env").write_text("NVIDIA_API_KEY=nvapi-supersecret123456\nMYSQL_PASS=topsecret\n", encoding="utf-8")
+        (tmp_path / ".env.example").write_text("NVIDIA_API_KEY=\nMYSQL_PASS=\n", encoding="utf-8")
+        (tmp_path / "config.toml").write_text('web_token = "tok123"\n', encoding="utf-8")
+        (tmp_path / "private.key").write_text("SECRETKEY", encoding="utf-8")
+        (tmp_path / "notes.txt").write_text(
+            "Leaked key nvapi-supersecret123456\nMYSQL_PASS=hunter2\nok line\n",
+            encoding="utf-8",
+        )
+
+        safety = SafetyPolicy(mode="edit", allowed_roots=[tmp_path], session_allow_edits=True)
+        tools = build_builtin_tools(safety)
+
+        for secret_name in (".env", "config.toml", "private.key"):
+            pre = tools["read_file"].preflight({"path": secret_name})
+            assert pre is not None and "Blocked:" in pre
+            res = await tools["read_file"].handler({"path": secret_name})
+            assert "Blocked:" in res
+            assert "supersecret" not in res
+            assert "topsecret" not in res
+            wres = await tools["write_file"].handler({"path": secret_name, "content": "x"})
+            assert "Blocked:" in wres
+
+        # Template .env.example stays readable
+        ex = await tools["read_file"].handler({"path": ".env.example"})
+        assert "NVIDIA_API_KEY=" in ex
+
+        # Normal files mask accidental secret values
+        notes = await tools["read_file"].handler({"path": "notes.txt"})
+        assert "nvapi-***REDACTED***" in notes
+        assert "MYSQL_PASS=***REDACTED***" in notes
+        assert "supersecret" not in notes
+        assert "hunter2" not in notes
+        assert "ok line" in notes
+
+    asyncio.run(_run())

@@ -66,6 +66,21 @@ SENSITIVE_FIELD_RE = re.compile(
 )
 
 _SECRET_VALUE_RE = re.compile(r"\bnvapi-[A-Za-z0-9_-]{10,}\b")
+_SECRET_LINE_RE = re.compile(
+    r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*(?:PASSWORD|PASS|SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY)\s*[=:]\s*)([^\r\n]+)$"
+)
+_ALLOWED_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
+_SENSITIVE_FILENAMES = frozenset(
+    {
+        "config.toml",
+        "credentials.json",
+        "secrets.json",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+    }
+)
+_SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 
 _SQL_MUTATION_RE = re.compile(
     r"\b(insert|update|delete|drop|alter|truncate|create|replace|grant|revoke|"
@@ -255,6 +270,28 @@ def check_mysql_query_safety(
 
     if mode == "readonly" and _SQL_MUTATION_RE.search(cleaned):
         return "Blocked: mutating SQL statements are disabled in readonly mode."
+    return None
+
+
+def redact_secrets_in_text(text: str) -> str:
+    """Mask NVIDIA API keys and common credential assignment values in tool output."""
+    if not text:
+        return text
+    masked = _SECRET_VALUE_RE.sub("nvapi-***REDACTED***", text)
+    masked = _SECRET_LINE_RE.sub(r"\1***REDACTED***", masked)
+    return masked
+
+
+def check_sensitive_file_access(path: Path) -> str | None:
+    """Block reading or writing secret/credential files (.env, keys, Nemo config.toml)."""
+    name = path.name.lower()
+    if name not in _ALLOWED_ENV_TEMPLATES:
+        if name == ".env" or name.startswith(".env."):
+            return (
+                f"Blocked: access to secret file '{path.name}' is forbidden for security."
+            )
+    if name in _SENSITIVE_FILENAMES or any(name.endswith(ext) for ext in _SENSITIVE_SUFFIXES):
+        return f"Blocked: access to sensitive file '{path.name}' is forbidden for security."
     return None
 
 

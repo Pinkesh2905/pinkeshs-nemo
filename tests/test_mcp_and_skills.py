@@ -274,3 +274,40 @@ def test_mysql_safety_and_multidb_isolation_prompt(tmp_path: Path) -> None:
     prompt_with_mysql = build_system_prompt(safety, has_mysql_tools=True)
     assert "MySQL Multi-DB Isolation Rules" in prompt_with_mysql
     assert "ABT" in prompt_with_mysql
+
+
+def test_mcp_manager_auto_reconnects_on_closed_session(tmp_path: Path, monkeypatch) -> None:
+    from nemo.mcp_manager import McpError
+
+    class DeadSession:
+        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+            try:
+                raise McpError(-32000, "Connection closed")
+            except TypeError:
+                raise McpError(SimpleNamespace(code=-32000, message="Connection closed", data=None))  # type: ignore[arg-type]
+
+    class LiveSession:
+        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+            return SimpleNamespace(
+                isError=False,
+                content=[SimpleNamespace(type="text", text="reconnected-ok")],
+            )
+
+    cfg = NemoConfig(allowed_roots=[str(tmp_path)])
+    srv = MCPServerConfig(name="mysql", command="npx", args=[], enabled=True, mode="read")
+    mgr = MCPManager(cfg, servers={"mysql": srv})
+    mgr._sessions["mysql"] = DeadSession()  # type: ignore[assignment]
+
+    restarts = 0
+
+    async def fake_start(server: MCPServerConfig, **kwargs: Any):
+        nonlocal restarts
+        restarts += 1
+        mgr._sessions["mysql"] = LiveSession()  # type: ignore[assignment]
+        return []
+
+    monkeypatch.setattr(mgr, "start_server", fake_start)
+
+    out = asyncio.run(mgr.call_server_tool("mysql", "mysql_query", {"sql": "SHOW DATABASES;"}))
+    assert restarts == 1
+    assert out == "reconnected-ok"

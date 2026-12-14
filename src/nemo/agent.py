@@ -473,6 +473,7 @@ class AgentSession:
         total_steps = 0
         continuations = 0
         max_continuations = max(0, int(getattr(self.config, "max_continuations", 0)))
+        failed_call_counts: dict[tuple[str, str], int] = {}
         try:
             while True:
                 exhausted_cycle = False
@@ -598,6 +599,21 @@ class AgentSession:
                                         raise
                                     except Exception as exc:
                                         result = f"Error: {exc}"
+
+                        if result.startswith(("Error:", "Blocked:", "User denied")):
+                            try:
+                                sig_args = json.dumps(args or {}, sort_keys=True, ensure_ascii=False)
+                            except TypeError:
+                                sig_args = str(args)
+                            key = (tc.name, sig_args)
+                            failed_call_counts[key] = failed_call_counts.get(key, 0) + 1
+                            if failed_call_counts[key] >= 2:
+                                result = (
+                                    f"{result}\n"
+                                    "[Circuit Breaker: This exact tool call has already failed "
+                                    f"{failed_call_counts[key]} times in this turn. Do NOT repeat "
+                                    "the identical call again; explain the error or use a different step.]"
+                                )
 
                         if callbacks:
                             await _emit(callbacks.on_tool_end, tc.name, result)

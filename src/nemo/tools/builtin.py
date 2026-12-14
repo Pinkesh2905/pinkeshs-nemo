@@ -9,7 +9,12 @@ import locale
 import sys
 from typing import Any
 
-from nemo.safety import PathSafetyError, SafetyPolicy
+from nemo.safety import (
+    PathSafetyError,
+    SafetyPolicy,
+    check_sensitive_file_access,
+    redact_secrets_in_text,
+)
 
 
 @dataclass
@@ -55,9 +60,11 @@ def build_builtin_tools(
                 return "Error: 'path' argument is required."
             raw = default
         try:
-            safety.resolve_path(str(raw))
+            resolved = safety.resolve_path(str(raw))
         except PathSafetyError as exc:
             return str(exc)
+        if sensitive_err := check_sensitive_file_access(resolved):
+            return sensitive_err
         return None
 
     def _preflight_command(args: dict[str, Any]) -> str | None:
@@ -93,6 +100,8 @@ def build_builtin_tools(
     async def read_file(args: dict[str, Any]) -> str:
         raw_path = str(args.get("path", ""))
         target = safety.resolve_path(raw_path)
+        if sensitive_err := check_sensitive_file_access(target):
+            return sensitive_err
         if not target.exists():
             return f"Error: file does not exist: {target}"
         if not target.is_file():
@@ -111,6 +120,7 @@ def build_builtin_tools(
                 f"{idx}: {lines[idx - 1]}" for idx in range(start, end + 1)
             ]
             text = "\n".join(numbered)
+        text = redact_secrets_in_text(text)
         return _truncate(text, max_tool_chars) if text else "(empty file)"
 
     async def write_file(args: dict[str, Any]) -> str:
@@ -119,6 +129,8 @@ def build_builtin_tools(
             return "Error: 'content' argument is required."
         content = str(args["content"])
         target = safety.resolve_path(raw_path)
+        if sensitive_err := check_sensitive_file_access(target):
+            return sensitive_err
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         return f"Wrote {len(content)} characters to {target}"
@@ -170,7 +182,7 @@ def build_builtin_tools(
         if stderr.strip():
             parts.append(f"[stderr]\n{stderr.rstrip()}")
         combined = "\n".join(parts) or "(no output)"
-        output = f"Exit code: {proc.returncode}\n{combined}"
+        output = redact_secrets_in_text(f"Exit code: {proc.returncode}\n{combined}")
         return _truncate(output, max_tool_chars)
 
     specs = [
