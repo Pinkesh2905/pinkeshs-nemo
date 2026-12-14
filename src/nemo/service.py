@@ -194,29 +194,97 @@ def _notify_shell_icon_update() -> None:
         pass
 
 
-def install_desktop_shortcut(desktop_dir: Path | None = None) -> Path:
-    """Create a Desktop shortcut launching Pinkesh's Nemo Web UI without a console window."""
-    if sys.platform != "win32":
-        raise RuntimeError("Desktop .lnk shortcuts are only supported on Windows.")
-    target_dir = desktop_dir or get_desktop_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    lnk_path = target_dir / SHORTCUT_NAME
+def get_desktop_launcher_path() -> Path:
+    """Return path to the tiny native Win32 launcher executable."""
+    return get_data_dir() / "Pinkesh's Nemo.exe"
 
-    pythonw = get_python_exe(gui=True)
-    repo_root = get_repo_root()
-    src_ico = Path(__file__).resolve().parent / "web" / "static" / "nemo.ico"
-    if src_ico.is_file():
-        ico_path = prepare_shortcut_icon(src_ico)
-        icon_line = f"$sc.IconLocation = '{str(ico_path).replace(chr(39), chr(39)*2)},0'; "
-    else:
-        icon_line = ""
+
+def _find_csc_exe() -> Path | None:
+    if sys.platform != "win32":
+        return None
+    win_dir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+    for rel in (
+        r"Microsoft.NET\Framework64\v4.0.30319\csc.exe",
+        r"Microsoft.NET\Framework\v4.0.30319\csc.exe",
+        r"Microsoft.NET\Framework64\v2.0.50727\csc.exe",
+    ):
+        cand = win_dir / rel
+        if cand.is_file():
+            return cand
+    return None
+
+
+def build_desktop_launcher(
+    pythonw_exe: Path,
+    repo_root: Path,
+    ico_path: Path | None = None,
+    out_exe: Path | None = None,
+) -> Path | None:
+    """Compile a tiny Win32 GUI .exe wrapper with embedded mochi icon for clean Taskbar pinning."""
+    csc = _find_csc_exe()
+    if csc is None:
+        return None
+
+    target_exe = out_exe or get_desktop_launcher_path()
+    target_exe.parent.mkdir(parents=True, exist_ok=True)
+    cs_path = target_exe.with_suffix(".cs")
+
+    py_esc = str(pythonw_exe).replace("\\", "\\\\").replace('"', '\\"')
+    wd_esc = str(repo_root).replace("\\", "\\\\").replace('"', '\\"')
+    cs_code = f'''using System.Diagnostics;
+using System.Reflection;
+
+[assembly: AssemblyTitle("Pinkesh's Nemo")]
+[assembly: AssemblyProduct("Pinkesh's Nemo")]
+
+class NemoLauncher {{
+    static void Main() {{
+        ProcessStartInfo p = new ProcessStartInfo();
+        p.FileName = "{py_esc}";
+        p.Arguments = "-m nemo.cli app";
+        p.WorkingDirectory = "{wd_esc}";
+        p.UseShellExecute = false;
+        p.CreateNoWindow = true;
+        Process.Start(p);
+    }}
+}}
+'''
+    cs_path.write_text(cs_code, encoding="utf-8")
+    args = [str(csc), "/nologo", "/target:winexe", f"/out:{target_exe}"]
+    if ico_path and ico_path.is_file():
+        args.append(f"/win32icon:{ico_path}")
+    args.append(str(cs_path))
+    try:
+        res = subprocess.run(args, capture_output=True, text=True, timeout=20)
+        cs_path.unlink(missing_ok=True)
+        if res.returncode == 0 and target_exe.is_file():
+            return target_exe
+    except Exception:
+        cs_path.unlink(missing_ok=True)
+    return None
+
+
+def _create_windows_shortcut(
+    lnk_path: Path,
+    target_path: Path,
+    arguments: str,
+    working_dir: Path,
+    ico_path: Path | None,
+) -> None:
+    lnk_path.parent.mkdir(parents=True, exist_ok=True)
     lnk_path.unlink(missing_ok=True)
+    icon_line = (
+        f"$sc.IconLocation = '{str(ico_path).replace(chr(39), chr(39)*2)},0'; "
+        if ico_path and ico_path.is_file()
+        else ""
+    )
+    args_esc = arguments.replace("'", "''")
     ps_script = (
         "$ws = New-Object -ComObject WScript.Shell; "
         f"$sc = $ws.CreateShortcut('{str(lnk_path).replace(chr(39), chr(39)*2)}'); "
-        f"$sc.TargetPath = '{str(pythonw).replace(chr(39), chr(39)*2)}'; "
-        "$sc.Arguments = '-m nemo.cli app'; "
-        f"$sc.WorkingDirectory = '{str(repo_root).replace(chr(39), chr(39)*2)}'; "
+        f"$sc.TargetPath = '{str(target_path).replace(chr(39), chr(39)*2)}'; "
+        f"$sc.Arguments = '{args_esc}'; "
+        f"$sc.WorkingDirectory = '{str(working_dir).replace(chr(39), chr(39)*2)}'; "
         f"{icon_line}"
         "$sc.Description = 'Open Pinkesh''s Nemo AI Agent'; "
         "$sc.Save()"
@@ -229,6 +297,36 @@ def install_desktop_shortcut(desktop_dir: Path | None = None) -> Path:
     )
     if res.returncode != 0:
         raise RuntimeError(f"Failed to create shortcut: {res.stderr.strip() or res.stdout.strip()}")
+
+
+def install_desktop_shortcut(desktop_dir: Path | None = None) -> Path:
+    """Create Desktop & Start Menu shortcuts launching Pinkesh's Nemo standalone app."""
+    if sys.platform != "win32":
+        raise RuntimeError("Desktop .lnk shortcuts are only supported on Windows.")
+    target_dir = desktop_dir or get_desktop_dir()
+    lnk_path = target_dir / SHORTCUT_NAME
+
+    pythonw = get_python_exe(gui=True)
+    repo_root = get_repo_root()
+    src_ico = Path(__file__).resolve().parent / "web" / "static" / "nemo.ico"
+    ico_path = prepare_shortcut_icon(src_ico) if src_ico.is_file() else None
+    launcher_exe = build_desktop_launcher(pythonw, repo_root, ico_path=src_ico if src_ico.is_file() else None)
+
+    target_path = launcher_exe or pythonw
+    args_str = "" if launcher_exe is not None else "-m nemo.cli app"
+
+    _create_windows_shortcut(lnk_path, target_path, args_str, repo_root, ico_path)
+
+    # Also keep Start Menu shortcut synced when installing to default desktop
+    if desktop_dir is None:
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            start_lnk = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / SHORTCUT_NAME
+            try:
+                _create_windows_shortcut(start_lnk, target_path, args_str, repo_root, ico_path)
+            except Exception:
+                pass
+
     _notify_shell_icon_update()
     return lnk_path
 

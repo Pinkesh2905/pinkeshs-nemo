@@ -150,3 +150,18 @@ def test_desktop_app_reuses_existing_server_and_focuses_window(tmp_path: Path, m
     assert created["url"] == "http://127.0.0.1:8765/?token=desk-tok"
     assert created["background_color"] == "#F8F6F1"
     assert str(started.get("icon", "")).endswith("nemo.ico")
+
+
+def test_build_desktop_launcher_compiles_with_mochi_icon(tmp_path: Path) -> None:
+    import sys
+    from nemo.service import build_desktop_launcher
+
+    if sys.platform != "win32":
+        return
+    src_ico = Path(__file__).resolve().parents[1] / "src" / "nemo" / "web" / "static" / "nemo.ico"
+    out_exe = tmp_path / "Pinkesh's Nemo.exe"
+    built = build_desktop_launcher(Path(sys.executable), tmp_path, ico_path=src_ico, out_exe=out_exe)
+    assert built == out_exe
+    assert out_exe.is_file()
+    assert out_exe.stat().st_size > 10_000
+    assert not out_exe.with_suffix(".cs").exists()
