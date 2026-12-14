@@ -215,7 +215,7 @@ def install_desktop_shortcut(desktop_dir: Path | None = None) -> Path:
         "$ws = New-Object -ComObject WScript.Shell; "
         f"$sc = $ws.CreateShortcut('{str(lnk_path).replace(chr(39), chr(39)*2)}'); "
         f"$sc.TargetPath = '{str(pythonw).replace(chr(39), chr(39)*2)}'; "
-        "$sc.Arguments = '-m nemo.cli web --open'; "
+        "$sc.Arguments = '-m nemo.cli app'; "
         f"$sc.WorkingDirectory = '{str(repo_root).replace(chr(39), chr(39)*2)}'; "
         f"{icon_line}"
         "$sc.Description = 'Open Pinkesh''s Nemo AI Agent'; "

@@ -109,11 +109,14 @@ nemo --dir C:\Projects\agent-test
 # One-shot CLI task
 nemo run --dir C:\Projects\agent-test "List files and summarize sample.txt"
 
+# Launch Pinkesh's Nemo in its own standalone Windows desktop window (WebView2)
+nemo app
+
 # Launch or focus the local Web UI (http://127.0.0.1:8765/?token=...)
 nemo web --dir C:\Projects\agent-test
 nemo web --open
 
-# Install global `nemo` command, hidden logon service, Desktop shortcut, and Ctrl+Alt+N tray
+# Install global `nemo` command, hidden logon service, Desktop app shortcut, and Ctrl+Alt+N tray
 nemo service install --start
 nemo service status
 nemo service uninstall

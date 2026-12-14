@@ -203,6 +203,9 @@ def _build_parser() -> argparse.ArgumentParser:
     web_p.add_argument("--no-open", action="store_true", help="Do not automatically open a browser tab.")
     web_p.add_argument("--show-token", action="store_true", help="Print the local Web UI URL & access token and exit.")
 
+    app_p = sub.add_parser("app", parents=[common], help="Launch Pinkesh's Nemo in its own standalone desktop window.")
+    app_p.add_argument("--port", type=int, default=None, help="Server port on 127.0.0.1 (default 8765).")
+
     ext_p = sub.add_parser("extension", parents=[common], help="Manage Chrome Side Panel extension IDs.")
     ext_sub = ext_p.add_subparsers(dest="extension_action")
     ext_sub.add_parser("list", help="List allowed Chrome extension IDs.")
@@ -734,6 +737,28 @@ def _cmd_web(args: argparse.Namespace, style: ConsoleStyle) -> int:
     return 0
 
 
+def _cmd_app(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    from nemo.desktop_app import launch_desktop_app
+    from nemo.web.server import ensure_web_token
+
+    cfg, _ = ensure_web_token()
+    if getattr(args, "model", None):
+        cfg.model = args.model
+    if getattr(args, "mode", None):
+        cfg.mode = args.mode
+    if getattr(args, "no_thinking", False):
+        cfg.enable_thinking = False
+    if getattr(args, "dir", None):
+        cfg.allowed_roots = [str(Path(d).expanduser().resolve()) for d in args.dir]
+    if getattr(args, "port", None):
+        cfg.web_port = int(args.port)
+    try:
+        return launch_desktop_app(config=cfg)
+    except Exception as exc:
+        print(style.red(f"Error: {exc}"))
+        return 1
+
+
 def _cmd_tray(args: argparse.Namespace, style: ConsoleStyle) -> int:
     from nemo.tray import run_tray
     from nemo.web.server import ensure_web_token
@@ -910,6 +935,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_sessions(args, style)
     if cmd == "web":
         return _cmd_web(args, style)
+    if cmd == "app":
+        return _cmd_app(args, style)
     if cmd == "extension":
         return _cmd_extension(args, style)
     if cmd == "tray":

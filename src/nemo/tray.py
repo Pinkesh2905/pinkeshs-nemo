@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -12,7 +13,7 @@ import webbrowser
 import uvicorn
 
 from nemo.config import NemoConfig
-from nemo.service import is_port_listening
+from nemo.service import get_python_exe, is_port_listening
 from nemo.web.server import create_app, ensure_web_token
 
 # Win32 constants
@@ -286,7 +287,14 @@ def run_tray(config: NemoConfig | None = None, hotkey: str = "Ctrl+Alt+N") -> in
     def _open_ui() -> None:
         if runner.paused:
             runner.start()
-        webbrowser.open(runner.url)
+        try:
+            py_exe = get_python_exe(gui=True)
+            subprocess.Popen(
+                [str(py_exe), "-m", "nemo.cli", "app"],
+                cwd=str(Path(__file__).resolve().parents[2]),
+            )
+        except Exception:
+            webbrowser.open(runner.url)
 
     def _show_menu(hwnd: int) -> None:
         hmenu = user32.CreatePopupMenu()

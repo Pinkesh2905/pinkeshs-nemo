@@ -120,3 +120,33 @@ def test_prepare_shortcut_icon_hashes_and_prunes_stale(tmp_path: Path) -> None:
     assert second.exists()
     assert second != first
     assert not first.exists()
+
+
+def test_desktop_app_reuses_existing_server_and_focuses_window(tmp_path: Path, monkeypatch) -> None:
+    import types
+    import sys
+    from nemo.desktop_app import launch_desktop_app
+
+    cfg = NemoConfig(allowed_roots=[str(tmp_path)], web_port=8765, web_token="desk-tok")
+
+    # 1. If a visible window already exists, return immediately without opening another
+    monkeypatch.setattr("nemo.desktop_app.focus_existing_app_window", lambda: True)
+    assert launch_desktop_app(config=cfg) == 0
+
+    # 2. If server is already listening, open pywebview window pointing to 127.0.0.1 without starting another server
+    monkeypatch.setattr("nemo.desktop_app.focus_existing_app_window", lambda: False)
+    monkeypatch.setattr("nemo.desktop_app.is_port_listening", lambda _h, _p: True)
+
+    created: dict[str, object] = {}
+    started: dict[str, object] = {}
+    fake_webview = types.SimpleNamespace(
+        create_window=lambda title, **kw: created.update({"title": title, **kw}),
+        start=lambda **kw: started.update(kw),
+    )
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+
+    assert launch_desktop_app(config=cfg) == 0
+    assert created["title"] == "Pinkesh's Nemo"
+    assert created["url"] == "http://127.0.0.1:8765/?token=desk-tok"
+    assert created["background_color"] == "#F8F6F1"
+    assert str(started.get("icon", "")).endswith("nemo.ico")
