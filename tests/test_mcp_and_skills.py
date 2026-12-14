@@ -273,7 +273,7 @@ def test_mysql_safety_and_multidb_isolation_prompt(tmp_path: Path) -> None:
 
     prompt_with_mysql = build_system_prompt(safety, has_mysql_tools=True)
     assert "MySQL Multi-DB Isolation" in prompt_with_mysql
-    assert "information_schema.tables" in prompt_with_mysql
+    assert "mysql_search_schema" in prompt_with_mysql
     assert "ABT" in prompt_with_mysql
 
 
@@ -312,3 +312,60 @@ def test_mcp_manager_auto_reconnects_on_closed_session(tmp_path: Path, monkeypat
     out = asyncio.run(mgr.call_server_tool("mysql", "mysql_query", {"sql": "SHOW DATABASES;"}))
     assert restarts == 1
     assert out == "reconnected-ok"
+
+
+def test_db_catalog_learns_persists_and_searches_columns(tmp_path: Path) -> None:
+    import json
+    from nemo.db_catalog import build_db_catalog_tools
+
+    sql_calls: list[str] = []
+
+    class FakeMySQLSession:
+        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+            sql = str(args.get("sql", ""))
+            sql_calls.append(sql)
+            if "SHOW DATABASES" in sql:
+                payload = [{"Database": "ABT"}, {"Database": "Chemtrol"}, {"Database": "mysql"}]
+            elif "information_schema.tables" in sql:
+                payload = [
+                    {"table_name": "Cust_Mast", "table_type": "BASE TABLE", "table_rows": 120},
+                    {"table_name": "stock_abt", "table_type": "BASE TABLE", "table_rows": 332},
+                    {"table_name": "vw_BinStockSummary", "table_type": "VIEW", "table_rows": None},
+                ]
+            else:
+                payload = [
+                    {"table_name": "Cust_Mast", "column_name": "CustName", "data_type": "varchar", "column_key": ""},
+                    {"table_name": "stock_abt", "column_name": "PartCode", "data_type": "varchar", "column_key": "PRI"},
+                    {"table_name": "stock_abt", "column_name": "ClosingQty", "data_type": "decimal", "column_key": ""},
+                    {"table_name": "vw_BinStockSummary", "column_name": "BinQty", "data_type": "decimal", "column_key": ""},
+                ]
+            return SimpleNamespace(
+                isError=False,
+                content=[SimpleNamespace(type="text", text=json.dumps(payload))],
+            )
+
+    cfg = NemoConfig(allowed_roots=[str(tmp_path)])
+    srv = MCPServerConfig(name="mysql", command="npx", args=[], enabled=True, mode="read")
+    mgr = MCPManager(cfg, servers={"mysql": srv})
+    mgr._sessions["mysql"] = FakeMySQLSession()  # type: ignore[assignment]
+
+    cat_dir = tmp_path / "db_catalog"
+    tools = build_db_catalog_tools(mgr, catalog_dir=cat_dir)
+
+    # First search auto-indexes ABT schema and saves ABT.json (never touches Chemtrol)
+    res1 = asyncio.run(
+        tools["mysql_search_schema"].handler({"database": "abt", "query": "stock qty"})
+    )
+    assert "ABT.stock_abt" in res1
+    assert "ClosingQty (decimal)" in res1
+    assert "ABT.vw_BinStockSummary" in res1
+    assert "Chemtrol" not in res1
+    assert (cat_dir / "ABT.json").is_file()
+    calls_after_first = len(sql_calls)
+
+    # Second search reads cached ABT.json without running information_schema queries again
+    res2 = asyncio.run(
+        tools["mysql_search_schema"].handler({"database": "ABT", "query": "CustName"})
+    )
+    assert "ABT.Cust_Mast" in res2
+    assert len(sql_calls) == calls_after_first + 1  # only SHOW DATABASES resolution ran

@@ -24,36 +24,17 @@ Each database (schema) on the shared MySQL server belongs to a separate client. 
 
 ---
 
-## 2. Exact SQL Discovery Syntax (Important for MySQL MCP)
+## 2. Smart Persistent Schema Catalog (Use First!)
 
-The MySQL MCP SQL parser rejects `SHOW TABLES FROM <db>` and `DESCRIBE <db>.<table>`. Always discover schemas and columns with `information_schema` instead:
+Before writing SQL queries on any client database, use Nemo's built-in persistent schema tools (which cache the full database map per client locally for instant future lookups):
 
-1. **List tables & views in `<target_db>`:**
-   ```sql
-   SELECT table_name, table_type, table_rows
-   FROM information_schema.tables
-   WHERE table_schema = '<target_db>'
-   ORDER BY table_name
-   LIMIT 200;
-   ```
-2. **Filter by domain keyword when looking for a specific topic (e.g. stock, store, item, order, customer):**
-   ```sql
-   SELECT table_name, table_type, table_rows
-   FROM information_schema.tables
-   WHERE table_schema = '<target_db>'
-     AND (table_name LIKE '%stock%' OR table_name LIKE '%store%' OR table_name LIKE '%inv%' OR table_name LIKE '%ledger%')
-   ORDER BY table_name
-   LIMIT 100;
-   ```
-3. **Inspect exact columns before querying:**
-   ```sql
-   SELECT column_name, data_type
-   FROM information_schema.columns
-   WHERE table_schema = '<target_db>'
-     AND table_name = '<table>'
-   ORDER BY ordinal_position
-   LIMIT 200;
-   ```
+1. **Search tables & columns by topic:**
+   - Call `mysql_search_schema(database="<target_db>", query="<topic keywords>")` (for example `query="stock store bin item qty"` or `query="customer dispatch"`).
+   - On first use, it automatically indexes **all** tables, views, row counts, and column names/types of `<target_db>` in ~0.5s, saves them persistently, and returns only the top matching tables with their **exact column names**.
+2. **Full database overview:**
+   - Call `mysql_learn_schema(database="<target_db>")` (set `refresh=True` only if the user says new tables/columns were added recently).
+3. **If falling back to raw `information_schema` SQL:**
+   Never run `SHOW TABLES FROM <db>` or `DESCRIBE <db>.<table>` (rejected by the MySQL MCP SQL parser). Use `SELECT ... FROM information_schema.tables` / `information_schema.columns` instead.
 4. **Query real business data cleanly:**
    ```sql
    SELECT col1, col2, col3 FROM `<target_db>`.`<table>` LIMIT 50;

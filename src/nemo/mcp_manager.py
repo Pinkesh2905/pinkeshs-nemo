@@ -364,9 +364,14 @@ class MCPManager:
                     raise
 
     async def call_server_tool(
-        self, server_name: str, tool_name: str, call_args: dict[str, Any]
+        self,
+        server_name: str,
+        tool_name: str,
+        call_args: dict[str, Any],
+        max_chars: int | None = None,
     ) -> str:
         """Invoke an MCP tool, automatically reconnecting once if the server pipe closed."""
+        limit = self.config.max_tool_chars if max_chars is None else max_chars
         for attempt in range(2):
             sess = self._sessions.get(server_name)
             if sess is None and attempt == 0:
@@ -382,7 +387,7 @@ class MCPManager:
 
             try:
                 res = await sess.call_tool(tool_name, call_args)
-                return extract_result_text(res, max_chars=self.config.max_tool_chars)
+                return extract_result_text(res, max_chars=limit)
             except (
                 McpError,
                 anyio.BrokenResourceError,

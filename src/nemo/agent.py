@@ -154,8 +154,8 @@ def build_system_prompt(
                 "- Before querying any table, identify the single target database matching the client/project in the user's prompt (e.g. 'ABT' -> ABT schema only) using SHOW DATABASES;.",
                 "- NEVER inspect tables, DESCRIBE, JOIN, or SELECT from any other client's database unless the user explicitly names multiple databases to compare.",
                 "- If no client/database is clear from the prompt or multiple schemas match ambiguously, list only matching schema names from SHOW DATABASES; and ask the user which one to query first.",
-                "- Discover tables via `SELECT table_name, table_type, table_rows FROM information_schema.tables WHERE table_schema = '<db>' ORDER BY table_name LIMIT 200;` and columns via `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = '<db>' AND table_name = '<table>' ORDER BY ordinal_position LIMIT 200;` (avoid `SHOW TABLES FROM <db>` or `DESCRIBE <db>.<table>`, which fail SQL parsing).",
-                "- NEVER reuse unrelated metadata from earlier turns (such as table row counts) when the user asks for a domain report (e.g. stock, inventory, sales, orders, dispatch). Always find the actual domain tables/views in `<db>`, inspect their columns, and SELECT real business rows with explicit `<db>.<table>` and `LIMIT 50`.",
+                "- Discover tables & columns first via `mysql_search_schema(database='<db>', query='<topic>')` or `mysql_learn_schema(database='<db>')` (auto-indexes all tables, views, and exact column names of `<db>` persistently to local cache; avoid `SHOW TABLES FROM <db>` or `DESCRIBE <db>.<table>`).",
+                "- NEVER reuse unrelated metadata from earlier turns (such as table row counts) when the user asks for a domain report (e.g. stock, inventory, sales, orders, dispatch). Always find the actual domain tables/views via `mysql_search_schema`, verify their exact column names, and SELECT real business rows with explicit `<db>.<table>` and `LIMIT 50` before generating charts or PDF/DOCX/XLSX reports.",
             ]
         )
 
@@ -364,6 +364,10 @@ class AgentSession:
         mcp_tools = await self.mcp_manager.ensure_started(names=target_names)
         if mcp_tools:
             self.tools.update(mcp_tools)
+        if any("mysql" in name.lower() for name in self.tools):
+            from nemo.db_catalog import build_db_catalog_tools
+
+            self.tools.update(build_db_catalog_tools(self.mcp_manager))
         if callbacks and self.mcp_manager.server_errors:
             for srv, err in self.mcp_manager.server_errors.items():
                 if srv in target_names:
