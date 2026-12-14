@@ -230,6 +230,7 @@ def search_catalog_dict(
 ) -> list[tuple[int, str, dict[str, Any]]]:
     """Score and rank tables/views in a single DB catalog by table & column name matches."""
     tables: dict[str, dict[str, Any]] = catalog.get("tables") or {}
+    raw_tokens = [tok for tok in re.split(r"[^A-Za-z0-9]+", (query or "").lower()) if len(tok) >= 2]
     tokens = _expand_query_tokens(query)
     if not tokens:
         items = [(int(v.get("rows") or 0), k, v) for k, v in tables.items()]
@@ -238,24 +239,38 @@ def search_catalog_dict(
 
     scored: list[tuple[int, str, dict[str, Any]]] = []
     q_lower = query.strip().lower()
+    raw_set = set(raw_tokens)
     for tname, info in tables.items():
         tlow = tname.lower()
         score = 0
         if q_lower and q_lower in tlow:
-            score += 20
-        for idx, tok in enumerate(tokens):
-            weight = 10 if idx < 3 else 5
+            score += 40
+        for tok in raw_tokens:
             if tok in tlow:
-                score += weight
+                score += 30
+        for tok in tokens:
+            if tok not in raw_set and tok in tlow:
+                score += 10
+        col_score = 0
         cols = info.get("columns") or []
         for col in cols:
             clow = str(col.get("name") or "").lower()
-            for tok in tokens:
+            matched_tok = False
+            for tok in raw_tokens:
                 if tok in clow:
-                    score += 3
+                    col_score += 4
+                    matched_tok = True
+                    break
+            if not matched_tok:
+                for tok in tokens:
+                    if tok in clow:
+                        col_score += 2
+                        break
+        score += min(16, col_score)
         if score > 0:
-            if (info.get("rows") or 0) > 0:
-                score += 1
+            rows_val = info.get("rows")
+            if rows_val is None or rows_val > 0:
+                score += 8
             scored.append((score, tname, info))
 
     scored.sort(key=lambda x: (-x[0], -int(x[2].get("rows") or 0), x[1].lower()))
