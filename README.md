@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src/nemo/web/static/nemo-logo.svg" width="96" alt="Nemo Logo" />
+</p>
+
 # Pinkesh's Nemo (`nemo-agent`)
 
 A local-first, security-hardened personal AI agent powered by **NVIDIA Nemotron** (`build.nvidia.com`), featuring a **FastAPI + WebSocket Web UI**, **Windows CLI**, **MCP (Model Context Protocol)** orchestration, **signed-in Chrome automation**, **SQLite session persistence**, and **code-enforced safety guards**.

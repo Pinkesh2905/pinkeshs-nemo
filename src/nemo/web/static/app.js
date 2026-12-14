@@ -363,7 +363,11 @@
 
     const avatar = document.createElement("div");
     avatar.className = "assistant-avatar";
-    avatar.textContent = "N";
+    const avatarImg = document.createElement("img");
+    avatarImg.src = "/static/nemo-logo.svg";
+    avatarImg.alt = "Nemo";
+    avatarImg.className = "assistant-avatar-img";
+    avatar.appendChild(avatarImg);
 
     const body = document.createElement("div");
     body.className = "assistant-body";

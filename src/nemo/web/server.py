@@ -55,6 +55,14 @@ from nemo.tools import build_builtin_tools
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 TOKEN_COOKIE_NAME = "nemo_token"
 
+_STATIC_MEDIA_TYPES = {
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+}
+
 THINKING_PRESETS: dict[str, tuple[bool, int]] = {
     "off": (False, 0),
     "fast": (True, 512),
@@ -272,7 +280,8 @@ def create_app(
         target = (STATIC_DIR / filename).resolve()
         if STATIC_DIR.resolve() not in target.parents or not target.is_file():
             raise HTTPException(status_code=404, detail="Not found")
-        return FileResponse(target)
+        media_type = _STATIC_MEDIA_TYPES.get(target.suffix.lower())
+        return FileResponse(target, media_type=media_type)
 
     @app.get("/api/health")
     async def api_health(request: Request) -> JSONResponse:

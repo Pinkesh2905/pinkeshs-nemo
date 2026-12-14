@@ -68,13 +68,16 @@ html, body {
   margin-bottom: 6px;
 }
 
-.mini-orb {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.88), transparent 42%),
-    conic-gradient(from 140deg, #6366f1, #a855f7, #ec4899, #38bdf8, #6366f1);
+.rail-logo-img {
+  width: 32px;
+  height: 32px;
+  display: block;
+}
+
+.hero-logo-img {
+  width: 88px;
+  height: 88px;
+  display: block;
 }
 
 .rail-btn {
@@ -510,17 +513,22 @@ html, body {
 }
 
 .assistant-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
   flex-shrink: 0;
   margin-top: 2px;
-  background: linear-gradient(135deg, #4f46e5, #9333ea);
-  color: #ffffff;
-  font-weight: 700;
-  font-size: 12px;
+  background: #f5f3ff;
+  border: 1px solid var(--border);
   display: grid;
   place-items: center;
+  overflow: hidden;
+}
+
+.assistant-avatar-img {
+  width: 24px;
+  height: 24px;
+  display: block;
 }
 
 .assistant-body {

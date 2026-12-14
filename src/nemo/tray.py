@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from pathlib import Path
 import sys
 import threading
 import webbrowser
@@ -205,6 +206,27 @@ def _create_orb_icon(user32: ctypes.WinDLL, gdi32: ctypes.WinDLL) -> int:
         return user32.LoadIconW(0, 32512)
 
 
+def _load_tray_icon(user32: ctypes.WinDLL, gdi32: ctypes.WinDLL) -> int:
+    ico_path = Path(__file__).resolve().parent / "web" / "static" / "nemo.ico"
+    if ico_path.is_file():
+        try:
+            user32.LoadImageW.argtypes = [
+                wintypes.HINSTANCE,
+                wintypes.LPCWSTR,
+                wintypes.UINT,
+                ctypes.c_int,
+                ctypes.c_int,
+                wintypes.UINT,
+            ]
+            user32.LoadImageW.restype = wintypes.HICON
+            loaded = user32.LoadImageW(None, str(ico_path), 1, 16, 16, 0x0010)
+            if loaded:
+                return loaded
+        except Exception:
+            pass
+    return _create_orb_icon(user32, gdi32)
+
+
 def run_tray(config: NemoConfig | None = None, hotkey: str = "Ctrl+Alt+N") -> int:
     """Run the Nemo Web UI with a Windows system tray icon and global hotkey."""
     if sys.platform != "win32":
@@ -300,7 +322,7 @@ def run_tray(config: NemoConfig | None = None, hotkey: str = "Ctrl+Alt+N") -> in
         elif cmd == ID_QUIT:
             user32.DestroyWindow(hwnd)
 
-    hicon = _create_orb_icon(user32, gdi32)
+    hicon = _load_tray_icon(user32, gdi32)
 
     def _update_tip(hwnd: int, tip: str) -> None:
         nid = NOTIFYICONDATAW()

@@ -86,10 +86,18 @@ def test_web_http_auth_and_rejected_ws_origin(tmp_path: Path) -> None:
         assert ok.status_code == 200
         assert "Pinkesh's Nemo" in ok.text
 
-        # Cookie set by GET / grants access to API endpoints
+        # Cookie set by GET / grants access to API and logo static assets
         health = client.get("/api/health")
         assert health.status_code == 200
         assert health.json()["rpm_limit"] == 40
+
+        svg = client.get("/static/nemo-logo.svg")
+        assert svg.status_code == 200
+        assert "image/svg+xml" in svg.headers["content-type"]
+
+        ico = client.get("/static/nemo.ico")
+        assert ico.status_code == 200
+        assert "icon" in ico.headers["content-type"]
 
         # Bad token rejected on WebSocket
         with pytest.raises(Exception):
