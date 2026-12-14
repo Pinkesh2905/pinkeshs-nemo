@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="96 168 320 286" width="320" height="286" role="img" aria-labelledby="t">
+  <title id="t">Nemo</title>
+  <g>
+    <ellipse cx="256" cy="430" rx="128" ry="16" fill="#E7E3DA"/>
+    <ellipse cx="206" cy="410" rx="28" ry="16" fill="#FFD447" stroke="#14140F" stroke-width="12"/>
+    <ellipse cx="306" cy="410" rx="28" ry="16" fill="#FFD447" stroke="#14140F" stroke-width="12"/>
+    <path d="M256 180 C342 180 394 242 398 320 C402 384 350 412 256 412 C162 412 110 384 114 320 C118 242 170 180 256 180 Z"
+          fill="#FFD447" stroke="#14140F" stroke-width="12" stroke-linejoin="round"/>
+    <ellipse cx="212" cy="302" rx="14" ry="18" fill="#14140F"/>
+    <ellipse cx="300" cy="302" rx="14" ry="18" fill="#14140F"/>
+    <circle cx="217" cy="295" r="5" fill="#FFFFFF"/>
+    <circle cx="305" cy="295" r="5" fill="#FFFFFF"/>
+    <ellipse cx="176" cy="332" rx="19" ry="10" fill="#FF8B6B"/>
+    <ellipse cx="336" cy="332" rx="19" ry="10" fill="#FF8B6B"/>
+    <path d="M242 328 Q249 337 256 328 Q263 337 270 328" fill="none" stroke="#14140F" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

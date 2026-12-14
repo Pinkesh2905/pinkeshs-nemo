@@ -1,18 +1,19 @@
 :root {
-  --bg: #faf9f6;
-  --surface: #ffffff;
-  --surface-muted: #f3f2ee;
-  --border: #e6e4dd;
-  --text: #1c1b18;
-  --muted: #6f6d66;
-  --indigo: #4f46e5;
-  --violet: #7c3aed;
-  --magenta: #c026d3;
+  --bg: #F8F6F1;          /* page background (cream) */
+  --surface: #FFFFFF;     /* cards, input box */
+  --surface-muted: #F1EEE6;
+  --ink: #1F1F22;         /* headings, send button, sidebar logo tile */
+  --text: var(--ink);
+  --text-muted: #6B6A66;  /* card descriptions, placeholders */
+  --muted: var(--text-muted);
+  --nemo-yellow: #FFD447; /* small highlights only */
+  --border: #E7E3DA;
+  --indigo: #1F1F22;
   --danger: #dc2626;
   --warn: #b45309;
   --success: #16a34a;
-  --shadow-sm: 0 1px 3px rgba(28, 27, 24, 0.05);
-  --shadow-md: 0 8px 24px rgba(28, 27, 24, 0.07);
+  --shadow-sm: 0 1px 3px rgba(31, 31, 34, 0.05);
+  --shadow-md: 0 8px 24px rgba(31, 31, 34, 0.07);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --serif-italic: Georgia, "Times New Roman", serif;
@@ -69,14 +70,15 @@ html, body {
 }
 
 .rail-logo-img {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   display: block;
 }
 
 .hero-logo-img {
-  width: 88px;
-  height: 88px;
+  width: 112px;
+  height: auto;
   display: block;
 }
 
@@ -94,13 +96,13 @@ html, body {
 }
 
 .rail-btn:hover {
-  background: #eae8e1;
-  color: var(--text);
+  background: #eae6dc;
+  color: var(--ink);
 }
 
 .rail-btn.active {
   background: var(--surface);
-  color: var(--indigo);
+  color: var(--ink);
   border-color: var(--border);
   box-shadow: var(--shadow-sm);
 }
@@ -109,8 +111,8 @@ html, body {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
-  color: #ffffff;
+  background: var(--ink);
+  color: var(--nemo-yellow);
   font-weight: 700;
   font-size: 12.5px;
   display: grid;
@@ -208,10 +210,10 @@ html, body {
   border: 1px solid transparent;
 }
 
-.session-item:hover { background: #eceae3; }
+.session-item:hover { background: #ece8de; }
 .session-item.active {
-  background: var(--surface);
-  border-color: var(--border);
+  background: rgba(255, 212, 71, 0.25);
+  border-color: rgba(255, 212, 71, 0.65);
   box-shadow: var(--shadow-sm);
 }
 
@@ -282,9 +284,7 @@ html, body {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background:
-    radial-gradient(500px 360px at 94% 94%, rgba(167, 139, 250, 0.14), transparent 72%),
-    var(--bg);
+  background: var(--bg);
 }
 
 .topbar {
@@ -375,7 +375,7 @@ html, body {
   display: block;
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, var(--indigo), var(--magenta));
+  background: var(--ink);
 }
 
 .status-banner {
@@ -428,7 +428,10 @@ html, body {
   font-family: var(--serif-italic);
   font-style: italic;
   font-weight: 500;
-  color: #5b5bd6;
+  color: var(--ink);
+  text-decoration: underline 6px var(--nemo-yellow);
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
 }
 
 .hero-subtitle {
@@ -436,10 +439,7 @@ html, body {
   font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  background: linear-gradient(90deg, #4f46e5, #7c3aed 55%, #c026d3);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--ink);
 }
 
 .quick-cards {
@@ -463,22 +463,20 @@ html, body {
 }
 
 .quick-card:hover {
-  border-color: #c7d2fe;
+  border-color: var(--ink);
   box-shadow: var(--shadow-md);
 }
 
 .quick-icon {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
+  background: #F1EEE6;
+  color: var(--ink);
   display: grid;
   place-items: center;
   margin-bottom: 8px;
 }
-
-.icon-purple { background: #f3e8ff; color: #9333ea; }
-.icon-green { background: #dcfce7; color: #16a34a; }
-.icon-amber { background: #ffedd5; color: #ea580c; }
 
 .quick-title { font-weight: 600; font-size: 13.5px; color: var(--text); }
 .quick-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
@@ -515,19 +513,18 @@ html, body {
 .assistant-avatar {
   width: 28px;
   height: 28px;
-  border-radius: 9px;
+  border-radius: 8px;
   flex-shrink: 0;
   margin-top: 2px;
-  background: #f5f3ff;
-  border: 1px solid var(--border);
+  background: var(--ink);
   display: grid;
   place-items: center;
   overflow: hidden;
 }
 
 .assistant-avatar-img {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   display: block;
 }
 
@@ -738,7 +735,7 @@ html, body {
   gap: 8px;
 }
 
-.composer-card:focus-within { border-color: #a5b4fc; }
+.composer-card:focus-within { border-color: var(--ink); }
 
 .composer-card textarea {
   width: 100%;
@@ -784,8 +781,8 @@ html, body {
   height: 34px;
   border-radius: 50%;
   border: none;
-  background: linear-gradient(135deg, #6366f1, #a855f7, #ec4899);
-  color: #ffffff;
+  background: var(--ink);
+  color: #FFFFFF;
   display: grid;
   place-items: center;
   cursor: pointer;

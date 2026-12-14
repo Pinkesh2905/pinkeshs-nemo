@@ -91,9 +91,10 @@ def test_web_http_auth_and_rejected_ws_origin(tmp_path: Path) -> None:
         assert health.status_code == 200
         assert health.json()["rpm_limit"] == 40
 
-        svg = client.get("/static/nemo-logo.svg")
-        assert svg.status_code == 200
-        assert "image/svg+xml" in svg.headers["content-type"]
+        for asset in ("nemo-logo.svg", "nemo-icon.svg", "nemo-hero.svg"):
+            svg = client.get(f"/static/{asset}")
+            assert svg.status_code == 200
+            assert "image/svg+xml" in svg.headers["content-type"]
 
         ico = client.get("/static/nemo.ico")
         assert ico.status_code == 200

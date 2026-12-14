@@ -364,7 +364,7 @@
     const avatar = document.createElement("div");
     avatar.className = "assistant-avatar";
     const avatarImg = document.createElement("img");
-    avatarImg.src = "/static/nemo-logo.svg";
+    avatarImg.src = "/static/nemo-icon.svg";
     avatarImg.alt = "Nemo";
     avatarImg.className = "assistant-avatar-img";
     avatar.appendChild(avatarImg);

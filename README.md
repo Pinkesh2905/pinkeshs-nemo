@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src/nemo/web/static/nemo-logo.svg" width="96" alt="Nemo Logo" />
+  <img src="src/nemo/web/static/nemo-logo.svg" width="132" alt="Nemo Logo" />
 </p>
 
 # Pinkesh's Nemo (`nemo-agent`)
