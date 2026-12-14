@@ -355,3 +355,50 @@ def test_chrome_extension_origin_cors_csp_and_cli(
 
     assert cli_main(["--no-color", "extension", "remove", allowed_id]) == 0
     assert load_config(cfg_path).allowed_extension_ids == []
+
+
+def test_ws_ping_pong_and_session_id_reconnect(tmp_path: Path) -> None:
+    async def async_create(**kw):
+        return _aiter([_chunk(content="Hi back")])
+
+    store = SessionStore(tmp_path / "nemo.db")
+    cfg = NemoConfig(allowed_roots=[str(tmp_path)], web_token="keepalive-tok", web_port=8765)
+    app = create_app(
+        config=cfg,
+        session_store=store,
+        audit_logger=AuditLogger(tmp_path / "audit.jsonl"),
+        memory_path=tmp_path / "memory.md",
+        rate_limiter=SharedRateLimiter(min_gap=0.0),
+        llm_client=NemotronClient(
+            cfg,
+            api_key="k",
+            client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=async_create))),  # type: ignore[arg-type]
+        ),
+        disable_mcp=True,
+    )
+
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            "/ws?token=keepalive-tok",
+            headers={"Origin": "http://127.0.0.1:8765"},
+        ) as ws:
+            ready = ws.receive_json()
+            sid = ready["session_id"]
+
+            ws.send_json({"type": "ping"})
+            pong = ws.receive_json()
+            assert pong["type"] == "pong"
+
+            ws.send_json({"type": "chat", "text": "Hello"})
+            while True:
+                ev = ws.receive_json()
+                if ev["type"] == "turn_end":
+                    break
+
+        # Reconnect with &session_id= and verify it resumes the exact same session
+        with client.websocket_connect(
+            f"/ws?token=keepalive-tok&session_id={sid}",
+            headers={"Origin": "http://127.0.0.1:8765"},
+        ) as ws2:
+            ready2 = ws2.receive_json()
+            assert ready2["session_id"] == sid

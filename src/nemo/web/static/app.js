@@ -62,6 +62,9 @@
   let rafScheduled = false;
   let lastMarkdownRenderAt = 0;
   let activeTabContext = null;
+  let reconnectTimer = null;
+  let pingTimer = null;
+  let reconnectAttempt = 0;
 
   const pageParams = new URLSearchParams(window.location.search);
   const pageToken = pageParams.get("token") || "";
@@ -676,30 +679,93 @@
     });
   });
 
+  function clearWsTimers() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  }
+
+  function scheduleReconnect() {
+    if (reconnectTimer) return;
+    const delayMs = Math.min(10000, 1000 * Math.pow(2, Math.min(reconnectAttempt, 4)));
+    reconnectAttempt += 1;
+    setStatus(`Connection paused — reconnecting in ${Math.round(delayMs / 1000)}s...`);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectWs();
+    }, delayMs);
+  }
+
   function connectWs() {
+    clearWsTimers();
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const urlParams = new URLSearchParams(window.location.search);
     const token = urlParams.get("token");
-    const wsUrl = token
-      ? `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`
-      : `${proto}//${window.location.host}/ws`;
+    const qsParams = new URLSearchParams();
+    if (token) qsParams.set("token", token);
+    if (currentSessionId && chatLog.children.length > 0) {
+      qsParams.set("session_id", currentSessionId);
+    }
+    const qsStr = qsParams.toString();
+    const wsUrl = qsStr ? `${proto}//${window.location.host}/ws?${qsStr}` : `${proto}//${window.location.host}/ws`;
 
-    ws = new WebSocket(wsUrl);
-    ws.onopen = () => setStatus("");
-    ws.onclose = () => {
-      setRunning(false);
-      setStatus("Disconnected from Nemo server. Refresh to reconnect.");
+    const socket = new WebSocket(wsUrl);
+    ws = socket;
+
+    socket.onopen = () => {
+      if (socket !== ws) return;
+      reconnectAttempt = 0;
+      setStatus("");
+      pingTimer = setInterval(() => {
+        if (socket === ws && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "ping" }));
+        }
+      }, 25000);
     };
-    ws.onmessage = (event) => {
+
+    socket.onclose = () => {
+      if (socket !== ws) return;
+      clearWsTimers();
+      setRunning(false);
+      scheduleReconnect();
+    };
+
+    socket.onerror = () => {
+      if (socket !== ws) return;
+      try {
+        socket.close();
+      } catch {}
+    };
+
+    socket.onmessage = (event) => {
+      if (socket !== ws) return;
       const ev = JSON.parse(event.data);
       updateRpm(ev.rpm_used, ev.rpm_limit);
+      if (ev.type === "pong") return;
 
       if (ev.type === "ready") {
+        const hadChat = chatLog.children.length > 0 && currentSessionId === ev.session_id;
         currentSessionId = ev.session_id;
-        populateModels(ev.model, ev.alt_model);
-        syncModeLabels(ev.mode || "readonly");
-        syncThinkingLabels(ev.thinking || "balanced");
-        stepPill.textContent = `Step 0/${ev.max_steps || 80}`;
+        if (!hadChat) {
+          populateModels(ev.model, ev.alt_model);
+          syncModeLabels(ev.mode || "readonly");
+          syncThinkingLabels(ev.thinking || "balanced");
+          stepPill.textContent = `Step 0/${ev.max_steps || 80}`;
+        } else {
+          // Keep user's selected mode/model/thinking synced after seamless reconnect
+          socket.send(JSON.stringify({ type: "set_mode", mode: modeSelect.value }));
+          if (modelSelect.value) socket.send(JSON.stringify({ type: "set_model", model: modelSelect.value }));
+          if (thinkingSelect.value) socket.send(JSON.stringify({ type: "set_thinking", level: thinkingSelect.value }));
+        }
         refreshHealth();
         refreshSessions();
         refreshMemory();
@@ -891,6 +957,20 @@
       const data = await res.json();
       memoryPreview.textContent = data.text || "(empty)";
     }
+  });
+
+  function reconnectIfNeeded() {
+    if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+      clearWsTimers();
+      reconnectAttempt = 0;
+      connectWs();
+    }
+  }
+
+  window.addEventListener("focus", reconnectIfNeeded);
+  window.addEventListener("online", reconnectIfNeeded);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") reconnectIfNeeded();
   });
 
   connectWs();

@@ -421,8 +421,9 @@ def create_app(
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
 
+        session_id_q = (websocket.query_params.get("session_id") or "").strip() or None
         await websocket.accept()
-        await _handle_ws_session(websocket, deps)
+        await _handle_ws_session(websocket, deps, initial_session_id=session_id_q)
 
     return app
 
@@ -490,7 +491,11 @@ def _build_session_for_ws(
     )
 
 
-async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
+async def _handle_ws_session(
+    websocket: WebSocket,
+    deps: _AppDeps,
+    initial_session_id: str | None = None,
+) -> None:
     send_lock = asyncio.Lock()
     pending_approvals: dict[str, asyncio.Future[bool]] = {}
     active_task: asyncio.Task[Any] | None = None
@@ -527,7 +532,7 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
             pending_approvals.pop(req_id, None)
 
     try:
-        session = _build_session_for_ws(deps, approve_via_ws)
+        session = _build_session_for_ws(deps, approve_via_ws, session_id=initial_session_id)
     except Exception as exc:
         await send_event("error", message=str(exc))
         await websocket.close()
@@ -611,6 +616,10 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
         while True:
             data = await websocket.receive_json()
             msg_type = data.get("type")
+
+            if msg_type == "ping":
+                await send_event("pong")
+                continue
 
             if msg_type == "approval_response":
                 req_id = str(data.get("request_id", ""))

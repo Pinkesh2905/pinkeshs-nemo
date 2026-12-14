@@ -108,7 +108,9 @@ class WebServerRunner:
                 port=self.config.web_port,
                 log_level="warning",
                 access_log=False,
-                timeout_keep_alive=15,
+                timeout_keep_alive=30,
+                ws_ping_interval=30.0,
+                ws_ping_timeout=90.0,
                 limit_concurrency=20,
             )
             server = uvicorn.Server(uv_cfg)
