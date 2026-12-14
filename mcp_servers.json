@@ -24,7 +24,8 @@
         "MYSQL_PORT": "${MYSQL_PORT}",
         "MYSQL_USER": "${MYSQL_USER}",
         "MYSQL_PASS": "${MYSQL_PASS}",
-        "MYSQL_DB": "${MYSQL_DB}"
+        "MYSQL_DB": "${MYSQL_DB}",
+        "MYSQL_SSL": "${MYSQL_SSL}"
       }
     },
     "tallyprime": {

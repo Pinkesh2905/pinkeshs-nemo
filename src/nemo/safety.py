@@ -67,6 +67,16 @@ SENSITIVE_FIELD_RE = re.compile(
 
 _SECRET_VALUE_RE = re.compile(r"\bnvapi-[A-Za-z0-9_-]{10,}\b")
 
+_SQL_MUTATION_RE = re.compile(
+    r"\b(insert|update|delete|drop|alter|truncate|create|replace|grant|revoke|"
+    r"rename|load\s+data|into\s+outfile|into\s+dumpfile|set\s+global|call)\b",
+    re.IGNORECASE,
+)
+_SQL_CREDENTIAL_TABLE_RE = re.compile(
+    r"\bmysql\.(user|db|tables_priv|columns_priv|global_grants|role_edges|password_history)\b",
+    re.IGNORECASE,
+)
+
 _SENSITIVE_KEY_PARTS = (
     "password",
     "passwd",
@@ -196,6 +206,58 @@ def check_sensitive_browser_input(tool_name: str, args: dict[str, Any]) -> str |
     return None
 
 
+def _strip_sql_strings(sql: str) -> str:
+    """Replace single/double-quoted SQL literals with spaces for keyword scanning."""
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch in {"'", '"'}:
+            quote = ch
+            out.append(" ")
+            i += 1
+            while i < n:
+                if sql[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if sql[i] == quote:
+                    if i + 1 < n and sql[i + 1] == quote:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def check_mysql_query_safety(
+    tool_name: str, args: dict[str, Any], mode: Mode
+) -> str | None:
+    """Enforce read-only SQL, single-statement discipline, and credential-table blocking."""
+    base_name = tool_name.split("__", 1)[-1].lower()
+    if base_name not in {"mysql_query", "query", "execute_sql"} and "mysql" not in tool_name.lower():
+        return None
+
+    sql = str(args.get("sql") or args.get("query") or "").strip()
+    if not sql:
+        return "Blocked: SQL query must not be empty."
+
+    cleaned = _strip_sql_strings(sql).strip().rstrip(";").strip()
+    if ";" in cleaned:
+        return "Blocked: only one SQL statement per query is allowed."
+
+    if _SQL_CREDENTIAL_TABLE_RE.search(cleaned):
+        return "Blocked: querying MySQL user/credential system tables is forbidden."
+
+    if mode == "readonly" and _SQL_MUTATION_RE.search(cleaned):
+        return "Blocked: mutating SQL statements are disabled in readonly mode."
+    return None
+
+
 def redact_args(args: dict[str, Any], max_str_len: int = 200) -> dict[str, Any]:
     """Return a copy of args safe to display or log (secrets redacted, long text clipped)."""
     redacted: dict[str, Any] = {}
@@ -314,6 +376,9 @@ class SafetyPolicy:
 
         if sensitive_msg := check_sensitive_browser_input(tool_name, args):
             return False, sensitive_msg
+
+        if sql_msg := check_mysql_query_safety(tool_name, args, self.mode):
+            return False, sql_msg
 
         if base_name == "browser_click":
             label = str(args.get("element", ""))

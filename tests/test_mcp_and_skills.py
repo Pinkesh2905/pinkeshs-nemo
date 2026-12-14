@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from nemo.agent import AgentSession
+from nemo.agent import AgentSession, build_system_prompt
 from nemo.config import NemoConfig, get_repo_root
 from nemo.doctor import PLAYWRIGHT_EXTENSION_ID, run_doctor, scan_chrome_profiles
 from nemo.llm import NemotronClient
@@ -22,7 +22,7 @@ from nemo.mcp_manager import (
     is_result_error,
 )
 from nemo.ratelimit import SharedRateLimiter
-from nemo.safety import SafetyPolicy
+from nemo.safety import SafetyPolicy, check_mysql_query_safety
 from nemo.skills import SkillRegistry, build_load_skill_tool
 
 
@@ -245,3 +245,32 @@ def test_agent_only_starts_playwright_on_browser_intent() -> None:
     assert AgentSession._needs_browser("Read sample.txt") is False
     assert AgentSession._needs_browser("open https://app.vezapp.com/app/FMT804938/logs") is True
     assert AgentSession._needs_browser("Check Clappia workflow errors") is True
+
+
+def test_mysql_safety_and_multidb_isolation_prompt(tmp_path: Path) -> None:
+    assert check_mysql_query_safety("mysql__mysql_query", {"sql": "SHOW DATABASES;"}, "readonly") is None
+    assert (
+        check_mysql_query_safety(
+            "mysql__mysql_query",
+            {"sql": "SELECT id, name FROM abt.customers WHERE note = 'delete; drop' LIMIT 10;"},
+            "readonly",
+        )
+        is None
+    )
+    assert check_mysql_query_safety(
+        "mysql__mysql_query", {"sql": "DELETE FROM abt.customers WHERE id = 1"}, "readonly"
+    ) is not None
+    assert check_mysql_query_safety(
+        "mysql__mysql_query", {"sql": "SELECT * FROM mysql.user"}, "edit"
+    ) is not None
+    assert check_mysql_query_safety(
+        "mysql__mysql_query", {"sql": "SELECT 1; SELECT 2"}, "readonly"
+    ) is not None
+
+    safety = SafetyPolicy(mode="readonly", allowed_roots=[tmp_path])
+    prompt_no_mysql = build_system_prompt(safety, has_mysql_tools=False)
+    assert "MySQL Multi-DB Isolation Rules" not in prompt_no_mysql
+
+    prompt_with_mysql = build_system_prompt(safety, has_mysql_tools=True)
+    assert "MySQL Multi-DB Isolation Rules" in prompt_with_mysql
+    assert "ABT" in prompt_with_mysql
