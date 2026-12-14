@@ -15,6 +15,7 @@ from nemo.service import (
     build_task_xml,
     install_shim,
     is_port_listening,
+    prepare_shortcut_icon,
     uninstall_shim,
 )
 from nemo.tray import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, WebServerRunner, parse_hotkey
@@ -104,3 +105,18 @@ def test_cli_handles_none_streams_under_pythonw(monkeypatch) -> None:
     style = ConsoleStyle(use_color=True)
     assert style.use_color is False
     assert style.green("ok") == "ok"
+
+
+def test_prepare_shortcut_icon_hashes_and_prunes_stale(tmp_path: Path) -> None:
+    src_ico = tmp_path / "nemo.ico"
+    cache_dir = tmp_path / "icons"
+    src_ico.write_bytes(b"icon-v1")
+    first = prepare_shortcut_icon(src_ico, cache_dir=cache_dir)
+    assert first.exists()
+    assert first.parent == cache_dir
+
+    src_ico.write_bytes(b"icon-v2-updated")
+    second = prepare_shortcut_icon(src_ico, cache_dir=cache_dir)
+    assert second.exists()
+    assert second != first
+    assert not first.exists()

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 from xml.sax.saxutils import escape as xml_escape
 
-from nemo.config import get_repo_root
+from nemo.config import get_data_dir, get_repo_root
 
 TASK_NAME = "NemoWebService"
 SHORTCUT_NAME = "Pinkesh's Nemo.lnk"
@@ -165,6 +167,33 @@ def get_desktop_dir() -> Path:
     return Path.home() / "Desktop"
 
 
+def prepare_shortcut_icon(ico_path: Path, cache_dir: Path | None = None) -> Path:
+    """Return a content-hashed .ico copy so Windows Explorer never serves a stale cached icon."""
+    digest = hashlib.sha256(ico_path.read_bytes()).hexdigest()[:8]
+    icon_dir = cache_dir or (get_data_dir() / "icons")
+    icon_dir.mkdir(parents=True, exist_ok=True)
+    hashed_path = icon_dir / f"nemo-{digest}.ico"
+    for old in icon_dir.glob("nemo-*.ico"):
+        if old != hashed_path:
+            old.unlink(missing_ok=True)
+    if not hashed_path.exists() or hashed_path.stat().st_size != ico_path.stat().st_size:
+        shutil.copy2(ico_path, hashed_path)
+    return hashed_path
+
+
+def _notify_shell_icon_update() -> None:
+    """Ask Windows Explorer to refresh cached shortcut icons."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        # SHCNE_ASSOCCHANGED = 0x08000000, SHCNF_IDLIST = 0x0000
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
 def install_desktop_shortcut(desktop_dir: Path | None = None) -> Path:
     """Create a Desktop shortcut launching Pinkesh's Nemo Web UI without a console window."""
     if sys.platform != "win32":
@@ -175,12 +204,13 @@ def install_desktop_shortcut(desktop_dir: Path | None = None) -> Path:
 
     pythonw = get_python_exe(gui=True)
     repo_root = get_repo_root()
-    ico_path = Path(__file__).resolve().parent / "web" / "static" / "nemo.ico"
-    icon_line = (
-        f"$sc.IconLocation = '{str(ico_path).replace(chr(39), chr(39)*2)},0'; "
-        if ico_path.is_file()
-        else ""
-    )
+    src_ico = Path(__file__).resolve().parent / "web" / "static" / "nemo.ico"
+    if src_ico.is_file():
+        ico_path = prepare_shortcut_icon(src_ico)
+        icon_line = f"$sc.IconLocation = '{str(ico_path).replace(chr(39), chr(39)*2)},0'; "
+    else:
+        icon_line = ""
+    lnk_path.unlink(missing_ok=True)
     ps_script = (
         "$ws = New-Object -ComObject WScript.Shell; "
         f"$sc = $ws.CreateShortcut('{str(lnk_path).replace(chr(39), chr(39)*2)}'); "
@@ -199,6 +229,7 @@ def install_desktop_shortcut(desktop_dir: Path | None = None) -> Path:
     )
     if res.returncode != 0:
         raise RuntimeError(f"Failed to create shortcut: {res.stderr.strip() or res.stdout.strip()}")
+    _notify_shell_icon_update()
     return lnk_path
 
 
