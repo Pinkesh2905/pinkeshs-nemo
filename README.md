@@ -15,7 +15,8 @@ A local-first, security-hardened personal AI agent powered by **NVIDIA Nemotron*
   - Configurable thinking presets (`Off`, `Fast`, `Balanced`, `Deep`) and a shared async **40 RPM sliding-window + minimum-gap rate limiter** with exponential `429` backoff across all CLI & web sessions.
 - **Defense-in-Depth Safety (`src/nemo/safety.py`, `src/nemo/audit.py`)**
   - **Read-only by default:** Write tools (`write_file`, `run_command`, mutating MCP/browser tools) are omitted from model tool schemas in `readonly` mode and rejected in code if invoked.
-  - **Explicit per-action approval:** Writes, commands, and risky browser clicks (`Rerun`, `Start`, `Delete`, `Save`, `+`, etc.) require interactive `y/N` confirmation in CLI or an **Approve / Deny** modal in the Web UI.
+  - **Explicit per-action approval:** Writes, commands, form fills, and risky browser clicks (`Rerun`, `Start`, `Delete`, `Save`, `Publish`, `+`, etc.) require interactive `y/N` confirmation in CLI or an **Approve / Deny** modal in the Web UI.
+  - **Credential protection:** Refuses in code to type or fill passwords, OTPs, API keys, or tokens into web pages.
   - **Path & URL confinement:** Resolves `..` and symlink/junction escapes against allowed root directories; restricts browser navigation to an explicit host allowlist (`clappia.com`, `app.vezapp.com` + subdomains).
   - **Append-only audit log:** Every tool authorization decision (`allowed`, `approved`, `denied`, `blocked`) is recorded with secret redaction in `%APPDATA%\nemo\audit.jsonl`.
 - **MCP + Real Chrome Control (`src/nemo/mcp_manager.py`, `mcp_servers.json`)**
@@ -27,9 +28,10 @@ A local-first, security-hardened personal AI agent powered by **NVIDIA Nemotron*
 - **Persistent Sessions & Memory (`src/nemo/memory.py`)**
   - SQLite session history (`%APPDATA%\nemo\nemo.db`) with list, search, resume, delete, and purge.
   - Plain-text persistent notes (`%APPDATA%\nemo\memory.md`) updated via `/remember <note>`.
-- **Local Web UI (`src/nemo/web/`)**
+- **Local Web UI & Always-Available Launcher (`src/nemo/web/`, `src/nemo/service.py`, `src/nemo/tray.py`)**
   - FastAPI + WebSocket server bound strictly to `127.0.0.1:8765`, protected by a generated access token (`?token=` + `HttpOnly` cookie) and WebSocket `Origin` validation.
   - Zero-build static HTML/CSS/JS SPA with `60ms` WebSocket delta batching, `requestAnimationFrame` rendering, collapsible tool/reasoning traces, live `x/40 RPM` meter, `Stop` cancellation, model/thinking/mode selectors, and approval modals.
+  - Hidden Windows Task Scheduler logon startup (`nemo service install`), global `nemo.cmd` PATH shim (`nemo shim install`), Desktop shortcut (`nemo shortcut install`), and a zero-dependency pure-Win32 system tray icon + **`Ctrl+Alt+N`** global hotkey (`Open` / `Pause` / `Resume` / `Quit`).
 
 ---
 
@@ -52,9 +54,11 @@ C:\Projects\nemotron-agent\
 │   ├── audit.py                # Redacted JSONL audit logger
 │   ├── agent.py                # Async tool loop, compaction, auto-summarization
 │   ├── doctor.py               # Environment, Chrome profile/extension, MCP & API diagnostics
+│   ├── service.py              # Global nemo.cmd shim, Task Scheduler service, Desktop shortcut
+│   ├── tray.py                 # Lightweight Win32 tray icon + Ctrl+Alt+N hotkey + uvicorn runner
 │   ├── cli.py                  # Global `nemo` CLI commands
 │   └── web\                    # FastAPI + WebSocket server & static SPA
-└── tests\                      # Pytest suite (28 unit & integration tests)
+└── tests\                      # Pytest suite (37 unit & integration tests)
 ```
 
 ---
@@ -105,11 +109,18 @@ nemo --dir C:\Projects\agent-test
 # One-shot CLI task
 nemo run --dir C:\Projects\agent-test "List files and summarize sample.txt"
 
-# Launch the local Web UI (http://127.0.0.1:8765/?token=...)
+# Launch or focus the local Web UI (http://127.0.0.1:8765/?token=...)
 nemo web --dir C:\Projects\agent-test
+nemo web --open
+
+# Install global `nemo` command, hidden logon service, Desktop shortcut, and Ctrl+Alt+N tray
+nemo service install --start
+nemo service status
+nemo service uninstall
 
 # Manage skills, config, and saved sessions
 nemo skills list
+nemo skills show clappia-workflow-log-audit
 nemo config show
 nemo config set model nvidia/nemotron-3-super-120b-a12b
 nemo sessions list
@@ -117,6 +128,23 @@ nemo sessions resume <id-or-prefix>
 nemo sessions search "<query>"
 nemo sessions purge
 ```
+
+### Adding Custom Skills
+Drop any `.md` file into `skills\` (or `%APPDATA%\nemo\skills\`) with optional YAML frontmatter:
+```markdown
+---
+name: my-workflow
+description: One-line summary shown in Nemo's system prompt index.
+---
+Step-by-step instructions...
+```
+Nemo hot-reloads new and edited skill files automatically without restarting.
+
+### Shipped Skills
+- `clappia-workflow-log-audit`: read-only Clappia / Vezapp workflow error audit in IST.
+- `clappia-app-design-and-workflows`: approval-gated `edit`-mode guide for designing Clappia apps & workflows.
+- `workspace-file-check`: fast parallel local workspace inspection & approval-gated editing.
+- `mcp-mysql-query`: schema-first, `LIMIT`-bounded SQL querying for MySQL MCP servers.
 
 ### Interactive Chat Commands
 - `/mode readonly|edit` — toggle read-only vs approval-gated edit mode
@@ -133,7 +161,7 @@ nemo sessions purge
 .\venv\Scripts\pytest.exe -v
 ```
 
-Covers rate limiting (`<= 40` calls/60s & 429 backoff), split tool-call stream assembly, path/symlink escape rejection, URL allowlist & dangerous-click guards, prompt-injection defense, context compaction, MCP `1.x`/`2.x` readonly tool filtering, SQLite sessions & audit log redaction, and WebSocket token/`Origin`/approval flows.
+Covers rate limiting (`<= 40` calls/60s & 429 backoff), split tool-call stream assembly, path/symlink escape rejection, URL allowlist & dangerous-click guards, credential-input blocking in `edit` mode, prompt-injection defense, context compaction, MCP `1.x`/`2.x` readonly tool filtering, SQLite sessions & audit log redaction, WebSocket token/`Origin`/approval flows, and Windows service/shim/tray components.
 
 ---
 

@@ -32,6 +32,14 @@ DANGER_CLICK_RE = re.compile(
     re.IGNORECASE,
 )
 
+SENSITIVE_FIELD_RE = re.compile(
+    r"\b(password|passwd|passcode|secret|api[ _-]?key|access[ _-]?token|"
+    r"auth[ _-]?token|bearer|otp|pin code|private[ _-]?key|client[ _-]?secret)\b",
+    re.IGNORECASE,
+)
+
+_SECRET_VALUE_RE = re.compile(r"\bnvapi-[A-Za-z0-9_-]{10,}\b")
+
 _SENSITIVE_KEY_PARTS = (
     "password",
     "passwd",
@@ -113,6 +121,47 @@ def is_url_allowed(url: str, allowed_hosts: list[str]) -> tuple[bool, str]:
 def is_dangerous_click(element_label: str) -> bool:
     """Return True if a browser_click element description looks mutating/risky."""
     return bool(DANGER_CLICK_RE.search(str(element_label or "")))
+
+
+def check_sensitive_browser_input(tool_name: str, args: dict[str, Any]) -> str | None:
+    """Block typing or filling passwords, API keys, or tokens into web forms."""
+    base_name = tool_name.split("__", 1)[-1]
+    if base_name not in {"browser_type", "browser_fill_form"}:
+        return None
+
+    candidates: list[str] = []
+    for key in ("element", "name", "label", "ref", "text", "value"):
+        if key in args and args[key] is not None:
+            candidates.append(str(args[key]))
+
+    fields = args.get("fields")
+    if isinstance(fields, list):
+        for item in fields:
+            if isinstance(item, dict):
+                for fk in ("name", "label", "element", "type", "value"):
+                    if fk in item and item[fk] is not None:
+                        candidates.append(str(item[fk]))
+
+    joined_labels = " ".join(
+        str(args.get(k, "")) for k in ("element", "name", "label")
+    )
+    if isinstance(fields, list):
+        for item in fields:
+            if isinstance(item, dict):
+                joined_labels += " " + " ".join(
+                    str(item.get(fk, "")) for fk in ("name", "label", "element", "type")
+                )
+
+    if SENSITIVE_FIELD_RE.search(joined_labels):
+        return (
+            "Blocked: Nemo never enters passwords, OTPs, API keys, or tokens into web pages. "
+            "Ask the user to sign in or enter credentials themselves."
+        )
+
+    for val in candidates:
+        if _SECRET_VALUE_RE.search(val):
+            return "Blocked: refusing to type or reveal an API key into a web page."
+    return None
 
 
 def redact_args(args: dict[str, Any], max_str_len: int = 200) -> dict[str, Any]:
@@ -206,6 +255,9 @@ class SafetyPolicy:
             ok, url_msg = is_url_allowed(str(args.get("url", "")), self.allowed_hosts)
             if not ok:
                 return False, url_msg
+
+        if sensitive_msg := check_sensitive_browser_input(tool_name, args):
+            return False, sensitive_msg
 
         if base_name == "browser_click":
             label = str(args.get("element", ""))
