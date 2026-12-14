@@ -20,6 +20,7 @@
   const toolsModeBtn = qs("tools-mode-btn");
   const composerThinkingBtn = qs("composer-thinking-btn");
   const quickRememberBtn = qs("quick-remember-btn");
+  const jumpBottomBtn = qs("jump-bottom-btn");
   const rootsPill = qs("roots-pill");
   const stepPill = qs("step-pill");
   const rpmText = qs("rpm-text");
@@ -70,10 +71,52 @@
   const pageToken = pageParams.get("token") || "";
   const isEmbedMode = pageParams.get("embed") === "1";
 
-  if (isEmbedMode) {
-    document.body.classList.add("embed-mode");
+  const DRAFT_KEY = "nemo_composer_draft";
+  const HISTORY_KEY = "nemo_prompt_history";
+  let promptHistory = [];
+  try {
+    const savedHist = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    if (Array.isArray(savedHist)) promptHistory = savedHist.slice(0, 30);
+  } catch {}
+  let historyIndex = -1;
+  let historyStash = "";
+
+  const isCompactViewport = () => window.innerWidth <= 820;
+
+  if (isEmbedMode || isCompactViewport()) {
+    if (isEmbedMode) document.body.classList.add("embed-mode");
     sideDrawer.classList.add("collapsed");
   }
+
+  function autoResizeInput() {
+    chatInput.style.height = "auto";
+    const nextH = Math.min(160, Math.max(44, chatInput.scrollHeight));
+    chatInput.style.height = `${nextH}px`;
+  }
+
+  function saveDraft(val) {
+    try {
+      if (val) localStorage.setItem(DRAFT_KEY, val);
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch {}
+  }
+
+  function recordPromptHistory(text) {
+    promptHistory = [text, ...promptHistory.filter((p) => p !== text)].slice(0, 30);
+    historyIndex = -1;
+    historyStash = "";
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(promptHistory));
+    } catch {}
+  }
+
+  try {
+    const restored = localStorage.getItem(DRAFT_KEY);
+    if (restored) {
+      chatInput.value = restored;
+      autoResizeInput();
+    }
+  } catch {}
 
   function apiFetch(url, opts = {}) {
     const headers = new Headers(opts.headers || {});
@@ -92,8 +135,19 @@
     }
   });
 
+  function updateJumpBottomBtn() {
+    if (!jumpBottomBtn) return;
+    const distance =
+      stageScroll.scrollHeight - stageScroll.scrollTop - stageScroll.clientHeight;
+    const hasChat = chatLog.children.length > 0;
+    jumpBottomBtn.classList.toggle("hidden", !hasChat || distance <= 160);
+  }
+
   function syncHeroVisibility() {
-    heroWelcome.classList.toggle("hidden", chatLog.children.length > 0);
+    const isEmpty = chatLog.children.length === 0;
+    heroWelcome.classList.toggle("hidden", !isEmpty);
+    if (isEmpty) stageScroll.scrollTop = 0;
+    updateJumpBottomBtn();
   }
 
   function switchDrawerTab(tabName) {
@@ -114,6 +168,15 @@
   tabMemoryBtn.addEventListener("click", () => switchDrawerTab("memory"));
   drawerCloseBtn.addEventListener("click", () => sideDrawer.classList.add("collapsed"));
   toggleDrawerBtn.addEventListener("click", () => sideDrawer.classList.toggle("collapsed"));
+  stageScroll.addEventListener("click", () => {
+    if ((isEmbedMode || isCompactViewport()) && !sideDrawer.classList.contains("collapsed")) {
+      sideDrawer.classList.add("collapsed");
+    }
+  });
+  stageScroll.addEventListener("scroll", updateJumpBottomBtn, { passive: true });
+  jumpBottomBtn?.addEventListener("click", () => {
+    stageScroll.scrollTo({ top: stageScroll.scrollHeight, behavior: "smooth" });
+  });
 
   function setStatus(msg) {
     if (!msg) {
@@ -135,6 +198,7 @@
   function syncModeLabels(mode) {
     modeSelect.value = mode;
     composerModeLabel.textContent = `Mode: ${mode}`;
+    toolsModeBtn.classList.toggle("mode-edit", mode === "edit");
   }
 
   function syncThinkingLabels(level) {
@@ -148,6 +212,8 @@
     sendBtn.disabled = running;
     stopBtn.disabled = !running;
     stopBtn.classList.toggle("hidden", !running);
+    stepPill.classList.toggle("hidden", !running);
+    stepPill.classList.toggle("is-running", running);
   }
 
   function scrollToBottomIfNear() {
@@ -156,6 +222,7 @@
     if (distance < 180) {
       stageScroll.scrollTop = stageScroll.scrollHeight;
     }
+    updateJumpBottomBtn();
   }
 
   function copyWithFeedback(btn, text) {
@@ -277,11 +344,32 @@
     let hitTargets = [];
     const hiddenSeries = new Set();
 
+    function niceChartMax(rawMax) {
+      const m = Math.max(1, rawMax);
+      const stepRaw = m / 4;
+      const mag = Math.pow(10, Math.floor(Math.log10(stepRaw)));
+      const norm = stepRaw / mag;
+      const niceNorm = norm <= 1 ? 1 : norm <= 1.25 ? 1.25 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+      return niceNorm * mag * 4;
+    }
+
+    function formatAxisTick(v, compact) {
+      if (v === 0) return "0";
+      if (compact && Math.abs(v) >= 1_000_000) return `${(v / 1_000_000).toFixed(v % 1_000_000 === 0 ? 0 : 1)}M`;
+      if (compact && Math.abs(v) >= 1000) return `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k`;
+      return Math.round(v).toLocaleString();
+    }
+
     function draw() {
       const ctype = typeSel.value;
       const dpr = window.devicePixelRatio || 1;
-      const W = Math.max(300, canvasWrap.clientWidth || 560);
-      const H = 260;
+      const W = Math.max(180, canvasWrap.clientWidth || 320);
+      const compact = W < 400;
+      const labels = spec.labels;
+      const dsList = spec.datasets.map((d, idx) => ({ ...d, _idx: idx }));
+      const preliminarySlot = (W - (compact ? 56 : 74)) / Math.max(1, labels.length);
+      const angleLabels = ctype !== "pie" && ctype !== "doughnut" && (preliminarySlot < 64 || labels.length > 6);
+      const H = angleLabels ? 286 : 260;
       cv.width = W * dpr;
       cv.height = H * dpr;
       cv.style.width = `${W}px`;
@@ -291,15 +379,12 @@
       ctx.clearRect(0, 0, W, H);
       hitTargets = [];
 
-      const labels = spec.labels;
-      const dsList = spec.datasets.map((d, idx) => ({ ...d, _idx: idx }));
-
       if (ctype === "pie" || ctype === "doughnut") {
         const ds = dsList.find((d) => !hiddenSeries.has(d._idx)) || dsList[0];
         if (!ds) return;
         const vals = labels.map((_, i) => Math.max(0, Number(ds.data[i] || 0)));
         const total = vals.reduce((a, b) => a + b, 0) || 1;
-        const cx = W / 2, cy = H / 2, r = Math.min(W, H) * 0.39;
+        const cx = W / 2, cy = H / 2, r = Math.min(W, H) * 0.38;
         let ang = -Math.PI / 2;
         vals.forEach((v, i) => {
           const slice = (v / total) * Math.PI * 2;
@@ -331,23 +416,24 @@
           ctx.fill();
         }
       } else {
-        const pad = { l: 54, r: 16, t: 16, b: 44 };
-        const pw = W - pad.l - pad.r;
-        const ph = H - pad.t - pad.b;
+        const pad = { l: compact ? 42 : 58, r: 14, t: 16, b: angleLabels ? 68 : 42 };
+        const pw = Math.max(80, W - pad.l - pad.r);
+        const ph = Math.max(80, H - pad.t - pad.b);
         const activeDs = dsList.filter((d) => !hiddenSeries.has(d._idx));
         const allVals = activeDs.flatMap((d) => (d.data || []).map((x) => Number(x || 0)));
-        const maxV = Math.max(1, ...allVals);
+        const maxV = niceChartMax(Math.max(1, ...allVals));
 
         ctx.strokeStyle = "#E7E3DA";
         ctx.fillStyle = "#6B6A66";
         ctx.font = "11px Segoe UI, sans-serif";
+        ctx.textAlign = "right";
         for (let s = 0; s <= 4; s++) {
           const y = pad.t + ph - (ph * s) / 4;
           ctx.beginPath();
           ctx.moveTo(pad.l, y);
           ctx.lineTo(W - pad.r, y);
           ctx.stroke();
-          ctx.fillText(Math.round((maxV * s) / 4).toLocaleString(), 4, y + 4);
+          ctx.fillText(formatAxisTick((maxV * s) / 4, compact), pad.l - 6, y + 4);
         }
 
         const slotW = pw / Math.max(1, labels.length);
@@ -386,7 +472,7 @@
               const bh = (v / maxV) * ph;
               const x = gx + j * bw + 1;
               const y = pad.t + ph - bh;
-              const w = Math.max(4, bw - 2);
+              const w = Math.max(3, bw - 2);
               ctx.fillStyle = CHART_PALETTE[ds._idx % CHART_PALETTE.length];
               ctx.fillRect(x, y, w, bh);
               hitTargets.push({ kind: "rect", x, y, w, h: bh, label: `${ds.label || "Value"} — ${lbl}: ${v.toLocaleString()}` });
@@ -395,13 +481,24 @@
         }
 
         ctx.fillStyle = "#1F1F22";
-        ctx.font = "11px Segoe UI, sans-serif";
-        const stride = Math.max(1, Math.ceil(labels.length / 9));
+        ctx.font = compact ? "10px Segoe UI, sans-serif" : "11px Segoe UI, sans-serif";
+        const maxTicks = compact ? 7 : 12;
+        const stride = Math.max(1, Math.ceil(labels.length / maxTicks));
         labels.forEach((lbl, i) => {
           if (i % stride !== 0) return;
           const x = pad.l + slotW * (i + 0.5);
-          ctx.textAlign = "center";
-          ctx.fillText(String(lbl).slice(0, 12), x, pad.t + ph + 16);
+          const text = String(lbl).length > 13 ? `${String(lbl).slice(0, 12)}…` : String(lbl);
+          if (angleLabels) {
+            ctx.save();
+            ctx.translate(x, pad.t + ph + 10);
+            ctx.rotate(-0.55);
+            ctx.textAlign = "right";
+            ctx.fillText(text, 0, 4);
+            ctx.restore();
+          } else {
+            ctx.textAlign = "center";
+            ctx.fillText(text, x, pad.t + ph + 16);
+          }
         });
       }
 
@@ -459,7 +556,8 @@
       if (hit) {
         tip.textContent = hit.label;
         tip.classList.remove("hidden");
-        tip.style.left = `${Math.min(mx + 10, (canvasWrap.clientWidth || 300) - 160)}px`;
+        const maxLeft = Math.max(4, (canvasWrap.clientWidth || 300) - tip.offsetWidth - 6);
+        tip.style.left = `${Math.max(4, Math.min(mx + 10, maxLeft))}px`;
         tip.style.top = `${Math.max(4, my - 26)}px`;
       } else {
         tip.classList.add("hidden");
@@ -844,17 +942,20 @@
     for (const s of data.sessions || []) {
       const li = document.createElement("li");
       li.className = "session-item" + (s.id === currentSessionId ? " active" : "");
+      li.title = `${s.title || s.id} (${s.mode})`;
+      li.addEventListener("click", (e) => {
+        if (e.target.closest(".session-del")) return;
+        ws?.send(JSON.stringify({ type: "select_session", session_id: s.id }));
+        if (isEmbedMode || isCompactViewport()) sideDrawer.classList.add("collapsed");
+      });
       const title = document.createElement("span");
       title.className = "session-title";
       title.textContent = s.title || s.id;
-      title.title = `${s.id} (${s.mode})`;
-      title.addEventListener("click", () => {
-        ws?.send(JSON.stringify({ type: "select_session", session_id: s.id }));
-      });
       const del = document.createElement("button");
       del.className = "session-del";
       del.textContent = "×";
       del.title = "Delete session";
+      del.setAttribute("aria-label", "Delete session");
       del.addEventListener("click", async (e) => {
         e.stopPropagation();
         await apiFetch(`/api/sessions/${encodeURIComponent(s.id)}`, { method: "DELETE" });
@@ -953,11 +1054,16 @@
       if (note) {
         ws.send(JSON.stringify({ type: "remember", text: note }));
         chatInput.value = "";
+        saveDraft("");
+        autoResizeInput();
         setTimeout(refreshMemory, 250);
       }
       return;
     }
+    recordPromptHistory(cleaned);
     chatInput.value = "";
+    saveDraft("");
+    autoResizeInput();
     appendUserMessage(cleaned);
     activeTurn = createAssistantTurn();
     setRunning(true);
@@ -982,6 +1088,8 @@
       const prompt = card.dataset.prompt || "";
       if (prompt) {
         chatInput.value = prompt;
+        saveDraft(prompt);
+        autoResizeInput();
         chatInput.focus();
       }
     });
@@ -1084,6 +1192,8 @@
         if (ev.model) modelSelect.value = ev.model;
         renderSavedMessages(ev.messages);
         refreshSessions();
+        updateJumpBottomBtn();
+        chatInput.focus();
       } else if (ev.type === "state") {
         if (ev.mode) syncModeLabels(ev.mode);
         if (ev.model) modelSelect.value = ev.model;
@@ -1233,10 +1343,30 @@
     sendPrompt(chatInput.value);
   });
 
+  chatInput.addEventListener("input", () => {
+    saveDraft(chatInput.value);
+    autoResizeInput();
+  });
+
   chatInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       chatForm.requestSubmit();
+      return;
+    }
+    if (e.key === "ArrowUp" && chatInput.selectionStart === 0 && chatInput.selectionEnd === 0 && promptHistory.length) {
+      e.preventDefault();
+      if (historyIndex === -1) historyStash = chatInput.value;
+      if (historyIndex < promptHistory.length - 1) {
+        historyIndex += 1;
+        chatInput.value = promptHistory[historyIndex];
+        autoResizeInput();
+      }
+    } else if (e.key === "ArrowDown" && historyIndex >= 0 && chatInput.selectionStart === chatInput.value.length) {
+      e.preventDefault();
+      historyIndex -= 1;
+      chatInput.value = historyIndex === -1 ? historyStash : promptHistory[historyIndex];
+      autoResizeInput();
     }
   });
 
@@ -1248,6 +1378,8 @@
     chatLog.innerHTML = "";
     syncHeroVisibility();
     ws?.send(JSON.stringify({ type: "select_session", session_id: null }));
+    if (isEmbedMode || isCompactViewport()) sideDrawer.classList.add("collapsed");
+    chatInput.focus();
   });
 
   modeSelect.addEventListener("change", () => {

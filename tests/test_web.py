@@ -85,6 +85,11 @@ def test_web_http_auth_and_rejected_ws_origin(tmp_path: Path) -> None:
         ok = client.get("/?token=secret-tok-123")
         assert ok.status_code == 200
         assert "Pinkesh's Nemo" in ok.text
+        assert "jump-bottom-btn" in ok.text
+        assert "ABT Stock &amp; Charts" in ok.text
+        assert "Export PDF / Excel Report" in ok.text
+        assert 'id="mode-select"' in ok.text
+        assert 'id="thinking-select"' in ok.text
         assert "/static/app.js?v=" in ok.text
         assert "no-store" in ok.headers.get("cache-control", "")
 
