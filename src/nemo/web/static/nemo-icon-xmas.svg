@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="txi">
+  <title id="txi">Nemo Santa</title>
+  <rect width="512" height="512" rx="116" fill="#1F1F22"/>
+  <g transform="translate(256 276) scale(1.04) translate(-256 -292)">
+    <ellipse cx="256" cy="430" rx="128" ry="16" fill="#111113"/>
+    <ellipse cx="206" cy="410" rx="28" ry="16" fill="#FFD447" stroke="#14140F" stroke-width="12"/>
+    <ellipse cx="306" cy="410" rx="28" ry="16" fill="#FFD447" stroke="#14140F" stroke-width="12"/>
+    <path d="M256 180 C342 180 394 242 398 320 C402 384 350 412 256 412 C162 412 110 384 114 320 C118 242 170 180 256 180 Z"
+          fill="#FFD447" stroke="#14140F" stroke-width="12" stroke-linejoin="round"/>
+    <ellipse cx="212" cy="302" rx="14" ry="18" fill="#14140F"/>
+    <ellipse cx="300" cy="302" rx="14" ry="18" fill="#14140F"/>
+    <circle cx="217" cy="295" r="5" fill="#FFFFFF"/>
+    <circle cx="305" cy="295" r="5" fill="#FFFFFF"/>
+    <ellipse cx="176" cy="332" rx="19" ry="10" fill="#FF8B6B"/>
+    <ellipse cx="336" cy="332" rx="19" ry="10" fill="#FF8B6B"/>
+    <path d="M242 328 Q249 337 256 328 Q263 337 270 328" fill="none" stroke="#14140F" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M168 205 C182 132 232 104 282 116 C318 124 344 156 346 184 C324 166 298 158 278 164 C308 168 332 186 340 205 Z"
+          fill="#DC2626" stroke="#14140F" stroke-width="11" stroke-linejoin="round"/>
+    <rect x="156" y="190" width="200" height="36" rx="18" fill="#FFFFFF" stroke="#14140F" stroke-width="11"/>
+    <circle cx="356" cy="186" r="22" fill="#FFFFFF" stroke="#14140F" stroke-width="11"/>
+  </g>
+</svg>

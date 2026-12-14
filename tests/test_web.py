@@ -93,6 +93,8 @@ def test_web_http_auth_and_rejected_ws_origin(tmp_path: Path) -> None:
         assert 'id="model-dropdown"' in ok.text
         assert 'id="mode-menu"' in ok.text
         assert 'id="thinking-menu"' in ok.text
+        assert 'id="xmas-toggle-btn"' in ok.text
+        assert 'id="xmas-snow-canvas"' in ok.text
         assert "/static/app.js?v=" in ok.text
         assert "no-store" in ok.headers.get("cache-control", "")
 
@@ -105,7 +107,13 @@ def test_web_http_auth_and_rejected_ws_origin(tmp_path: Path) -> None:
         assert health.status_code == 200
         assert health.json()["rpm_limit"] == 40
 
-        for asset in ("nemo-logo.svg", "nemo-icon.svg", "nemo-hero.svg"):
+        for asset in (
+            "nemo-logo.svg",
+            "nemo-icon.svg",
+            "nemo-hero.svg",
+            "nemo-icon-xmas.svg",
+            "nemo-hero-xmas.svg",
+        ):
             svg = client.get(f"/static/{asset}")
             assert svg.status_code == 200
             assert "image/svg+xml" in svg.headers["content-type"]

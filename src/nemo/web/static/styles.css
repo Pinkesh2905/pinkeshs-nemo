@@ -1281,3 +1281,141 @@ html, body {
 .nemo-menu-item.active .nemo-menu-check {
   opacity: 1;
 }
+
+/* Optional Christmas Theme (Glassmorphism + Falling Snow + Collected Snow Caps) */
+.xmas-snow-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 35;
+}
+
+body.theme-christmas {
+  --bg: #eef5fb;
+  --surface-muted: rgba(232, 242, 251, 0.78);
+  --border: rgba(196, 218, 238, 0.85);
+}
+
+body.theme-christmas .app-shell,
+body.theme-christmas .main-pane {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(255, 255, 255, 0.88), transparent 46%),
+    radial-gradient(circle at 86% 22%, rgba(214, 234, 250, 0.75), transparent 52%),
+    linear-gradient(180deg, #e7f1fa 0%, #f1f6fb 56%, #f9fbfd 100%);
+}
+
+body.theme-christmas .icon-rail {
+  background: rgba(233, 242, 250, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-right-color: rgba(255, 255, 255, 0.82);
+}
+
+body.theme-christmas .side-drawer {
+  background: rgba(242, 248, 253, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-right-color: rgba(255, 255, 255, 0.85);
+}
+
+body.theme-christmas .topbar {
+  background: rgba(238, 246, 253, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom-color: rgba(255, 255, 255, 0.8);
+}
+
+body.theme-christmas .xmas-toggle-btn {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #b91c1c;
+  box-shadow: 0 3px 12px rgba(220, 38, 38, 0.28);
+}
+
+body.theme-christmas .hero-name {
+  text-decoration: underline 6px #dc2626;
+}
+
+body.theme-christmas .session-item.active {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+body.theme-christmas .quick-card,
+body.theme-christmas .composer-card,
+body.theme-christmas .nemo-chart-card,
+body.theme-christmas .trace-box,
+body.theme-christmas .nemo-menu,
+body.theme-christmas .modal-card {
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 10px 28px rgba(28, 56, 88, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+body.theme-christmas .msg-user {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 6px 18px rgba(28, 56, 88, 0.06);
+}
+
+body.theme-christmas .quick-icon {
+  background: rgba(220, 38, 38, 0.1);
+  color: #b91c1c;
+}
+
+body.theme-christmas .composer-wrap::before {
+  background: linear-gradient(to bottom, rgba(244, 248, 252, 0), rgba(244, 248, 252, 0.95));
+}
+
+body.theme-christmas .pill-select,
+body.theme-christmas .meter-pill,
+body.theme-christmas .roots-pill,
+body.theme-christmas .tool-chip {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-color: rgba(255, 255, 255, 0.88);
+}
+
+body.theme-christmas .tool-chip.mode-edit {
+  background: rgba(255, 212, 71, 0.36);
+  border-color: rgba(255, 212, 71, 0.9);
+}
+
+/* Soft snowdrift caps collected along top edges of cards & textbox */
+body.theme-christmas .quick-card,
+body.theme-christmas .composer-card,
+body.theme-christmas .nemo-chart-card,
+body.theme-christmas .msg-user {
+  position: relative;
+}
+
+body.theme-christmas .quick-card { padding-top: 18px; }
+body.theme-christmas .composer-card { padding-top: 15px; }
+body.theme-christmas .nemo-chart-card { padding-top: 16px; }
+
+body.theme-christmas .quick-card::after,
+body.theme-christmas .composer-card::after,
+body.theme-christmas .nemo-chart-card::after,
+body.theme-christmas .msg-user::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 10px;
+  right: 10px;
+  height: 11px;
+  pointer-events: none;
+  z-index: 2;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 16' preserveAspectRatio='none'%3E%3Cpath d='M0 0 H240 V6 C222 14 202 3 184 9 C165 15 148 4 128 10 C108 16 90 5 72 10 C52 15 34 4 16 9 C8 11 3 8 0 6 Z' fill='%23ffffff'/%3E%3C/svg%3E");
+  filter: drop-shadow(0 2px 3px rgba(132, 168, 204, 0.35));
+}

@@ -53,6 +53,8 @@
   const approveBtn = qs("approve-btn");
   const approveSessionBtn = qs("approve-session-btn");
   const denyBtn = qs("deny-btn");
+  const xmasToggleBtn = qs("xmas-toggle-btn");
+  const xmasSnowCanvas = qs("xmas-snow-canvas");
 
   const THINKING_LABELS = {
     fast: "Fast",
@@ -1077,7 +1079,9 @@
     const avatar = document.createElement("div");
     avatar.className = "assistant-avatar";
     const avatarImg = document.createElement("img");
-    avatarImg.src = "/static/nemo-icon.svg";
+    avatarImg.src = document.body.classList.contains("theme-christmas")
+      ? "/static/nemo-icon-xmas.svg"
+      : "/static/nemo-icon.svg";
     avatarImg.alt = "Nemo";
     avatarImg.className = "assistant-avatar-img";
     avatar.appendChild(avatarImg);
@@ -1759,10 +1763,132 @@
     }
   }
 
+  // --- Optional Christmas Theme (Santa Nemo, Frosted Glass & Gentle Snow) ---
+  const XMAS_KEY = "nemo_xmas_theme";
+  let snowRaf = null;
+  let snowFlakes = [];
+  let snowBound = false;
+
+  function resizeSnowCanvas() {
+    if (!xmasSnowCanvas) return;
+    xmasSnowCanvas.width = window.innerWidth;
+    xmasSnowCanvas.height = window.innerHeight;
+  }
+
+  function initSnowFlakes() {
+    const w = window.innerWidth || 1200;
+    const h = window.innerHeight || 800;
+    const count = w <= 600 ? 22 : 36;
+    snowFlakes = Array.from({ length: count }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 1.6 + Math.random() * 2.6,
+      vy: 0.45 + Math.random() * 0.85,
+      vx: -0.25 + Math.random() * 0.5,
+      phase: Math.random() * Math.PI * 2,
+      alpha: 0.45 + Math.random() * 0.45,
+    }));
+  }
+
+  function drawSnowStep(animate) {
+    if (!xmasSnowCanvas || !document.body.classList.contains("theme-christmas")) return;
+    const ctx = xmasSnowCanvas.getContext("2d");
+    if (!ctx) return;
+    const w = xmasSnowCanvas.width;
+    const h = xmasSnowCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+    for (const f of snowFlakes) {
+      if (animate) {
+        f.phase += 0.015;
+        f.y += f.vy;
+        f.x += f.vx + Math.sin(f.phase) * 0.25;
+        if (f.y > h + 6) {
+          f.y = -6;
+          f.x = Math.random() * w;
+        }
+        if (f.x > w + 6) f.x = -6;
+        else if (f.x < -6) f.x = w + 6;
+      }
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 255, 255, ${f.alpha})`;
+      ctx.fill();
+    }
+    if (animate && !document.hidden) {
+      snowRaf = requestAnimationFrame(() => drawSnowStep(true));
+    } else {
+      snowRaf = null;
+    }
+  }
+
+  function startSnow() {
+    if (!xmasSnowCanvas) return;
+    xmasSnowCanvas.classList.remove("hidden");
+    resizeSnowCanvas();
+    if (!snowFlakes.length) initSnowFlakes();
+    if (!snowBound) {
+      snowBound = true;
+      window.addEventListener("resize", resizeSnowCanvas);
+    }
+    if (snowRaf) cancelAnimationFrame(snowRaf);
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    drawSnowStep(!reduced);
+  }
+
+  function stopSnow() {
+    if (snowRaf) {
+      cancelAnimationFrame(snowRaf);
+      snowRaf = null;
+    }
+    if (xmasSnowCanvas) {
+      const ctx = xmasSnowCanvas.getContext("2d");
+      ctx?.clearRect(0, 0, xmasSnowCanvas.width, xmasSnowCanvas.height);
+      xmasSnowCanvas.classList.add("hidden");
+    }
+  }
+
+  function applyChristmasIcons(enabled) {
+    const iconSrc = enabled ? "/static/nemo-icon-xmas.svg" : "/static/nemo-icon.svg";
+    const heroSrc = enabled ? "/static/nemo-hero-xmas.svg" : "/static/nemo-hero.svg";
+    document.querySelectorAll(".rail-logo-img, .assistant-avatar-img").forEach((img) => {
+      img.src = iconSrc;
+    });
+    document.querySelectorAll(".hero-logo-img").forEach((img) => {
+      img.src = heroSrc;
+    });
+  }
+
+  function setChristmasTheme(enabled) {
+    document.body.classList.toggle("theme-christmas", Boolean(enabled));
+    xmasToggleBtn?.setAttribute("aria-pressed", enabled ? "true" : "false");
+    applyChristmasIcons(Boolean(enabled));
+    try {
+      localStorage.setItem(XMAS_KEY, enabled ? "1" : "0");
+    } catch {}
+    if (enabled) startSnow();
+    else stopSnow();
+  }
+
+  xmasToggleBtn?.addEventListener("click", () => {
+    setChristmasTheme(!document.body.classList.contains("theme-christmas"));
+  });
+
+  try {
+    if (localStorage.getItem(XMAS_KEY) === "1") {
+      setChristmasTheme(true);
+    }
+  } catch {}
+
   window.addEventListener("focus", reconnectIfNeeded);
   window.addEventListener("online", reconnectIfNeeded);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") reconnectIfNeeded();
+    if (document.visibilityState === "visible") {
+      reconnectIfNeeded();
+      if (document.body.classList.contains("theme-christmas")) startSnow();
+    } else if (snowRaf) {
+      cancelAnimationFrame(snowRaf);
+      snowRaf = null;
+    }
   });
 
   connectWs();
