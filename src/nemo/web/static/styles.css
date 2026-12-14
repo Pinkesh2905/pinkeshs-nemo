@@ -864,3 +864,89 @@ html, body {
   z-index: 40;
   box-shadow: var(--shadow-md);
 }
+
+.nemo-chart-card {
+  margin: 10px 0;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.nemo-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.nemo-chart-title { font-size: 14px; font-weight: 700; color: var(--ink); }
+.nemo-chart-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.nemo-chart-actions { display: flex; align-items: center; gap: 6px; }
+.nemo-chart-actions select {
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+.nemo-chart-canvas-wrap { position: relative; width: 100%; }
+.nemo-chart-tip {
+  position: absolute;
+  pointer-events: none;
+  background: var(--ink);
+  color: #ffffff;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  z-index: 10;
+}
+
+.nemo-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.nemo-legend-item { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.nemo-legend-swatch { width: 10px; height: 10px; border-radius: 3px; }
+.chart-pending {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.report-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.report-action-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.report-action-pill.primary {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}

@@ -129,6 +129,7 @@ def build_system_prompt(
         "- Use '.' for the allowed folder (never '/' or empty string), and do not repeat identical tool calls for files you already read in this turn.",
         "- Keep reasoning brief (2-4 concise sentences per step) and batch independent read-only tool calls in parallel whenever possible.",
         "- Older tool outputs are compacted from memory, so write ONE short plain-text note line summarizing key findings after completing each sub-task (e.g. each app).",
+        "- For interactive charts directly in chat (even in readonly mode), output a ```nemo-chart fenced JSON block with {\"title\", \"type\": \"bar|line|pie|doughnut\", \"labels\": [...], \"datasets\": [{\"label\", \"data\": [...]}]}. In edit mode, use `generate_chart` (.html) or `generate_report` (.pdf, .docx, .xlsx, .csv) to create exportable files.",
         "- Be concise and accurate.",
     ]
 

@@ -49,7 +49,13 @@ from nemo.memory import (
     new_session_id,
 )
 from nemo.ratelimit import SharedRateLimiter, get_shared_limiter
-from nemo.safety import ApprovalRequest, SafetyPolicy
+from nemo.safety import (
+    ApprovalRequest,
+    PathSafetyError,
+    SafetyPolicy,
+    check_sensitive_file_access,
+    resolve_in_roots,
+)
 from nemo.skills import SkillRegistry, build_load_skill_tool
 from nemo.tools import build_builtin_tools
 
@@ -400,6 +406,28 @@ def create_app(
     async def api_get_audit(request: Request, limit: int = 50) -> JSONResponse:
         _require_http_token(request, deps.token)
         return JSONResponse({"entries": deps.audit.read_recent(limit=min(limit, 200))})
+
+    @app.get("/api/files/download")
+    async def api_download_file(
+        request: Request,
+        path: str = Query(...),
+        inline: bool = Query(default=False),
+    ) -> Response:
+        _require_http_token(request, deps.token)
+        try:
+            target = resolve_in_roots(path, deps.config.resolved_roots())
+        except PathSafetyError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if err := check_sensitive_file_access(target):
+            raise HTTPException(status_code=403, detail=err)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
+        disposition = "inline" if inline else "attachment"
+        return FileResponse(
+            target,
+            filename=target.name,
+            headers={"Content-Disposition": f'{disposition}; filename="{target.name}"'},
+        )
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

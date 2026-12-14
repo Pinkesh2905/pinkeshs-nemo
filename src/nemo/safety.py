@@ -41,6 +41,8 @@ _ROUTINE_EDIT_TOOLS: frozenset[str] = frozenset(
         "browser_check",
         "browser_uncheck",
         "browser_drag",
+        "generate_chart",
+        "generate_report",
     }
 )
 

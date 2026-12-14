@@ -258,7 +258,11 @@ def build_builtin_tools(
             preflight=_preflight_command,
         ),
     ]
-    return {spec.name: spec for spec in specs}
+    result = {spec.name: spec for spec in specs}
+    from nemo.tools.reports import build_report_tools
+
+    result.update(build_report_tools(safety, max_tool_chars=max_tool_chars))
+    return result
 
 
 def _looks_utf8(data: bytes) -> bool:

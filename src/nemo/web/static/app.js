@@ -190,6 +190,303 @@
     return frag;
   }
 
+  const CHART_PALETTE = [
+    "#1F1F22",
+    "#E6A800",
+    "#2563EB",
+    "#059669",
+    "#DC2626",
+    "#7C3AED",
+    "#D97706",
+    "#0891B2",
+  ];
+
+  function renderInteractiveChartBlock(container, rawCode) {
+    let spec;
+    try {
+      spec = JSON.parse(rawCode);
+    } catch {
+      const pending = document.createElement("div");
+      pending.className = "chart-pending";
+      pending.textContent = "Preparing interactive chart...";
+      container.appendChild(pending);
+      return;
+    }
+    if (!spec || !Array.isArray(spec.labels) || !Array.isArray(spec.datasets)) {
+      const fallback = document.createElement("pre");
+      fallback.textContent = rawCode;
+      container.appendChild(fallback);
+      return;
+    }
+
+    const card = document.createElement("div");
+    card.className = "nemo-chart-card";
+
+    const hdr = document.createElement("div");
+    hdr.className = "nemo-chart-head";
+    const titleWrap = document.createElement("div");
+    const titleEl = document.createElement("div");
+    titleEl.className = "nemo-chart-title";
+    titleEl.textContent = spec.title || "Chart";
+    titleWrap.appendChild(titleEl);
+    if (spec.summary) {
+      const subEl = document.createElement("div");
+      subEl.className = "nemo-chart-sub";
+      subEl.textContent = spec.summary;
+      titleWrap.appendChild(subEl);
+    }
+
+    const controls = document.createElement("div");
+    controls.className = "nemo-chart-actions";
+    const typeSel = document.createElement("select");
+    for (const [val, lbl] of [["bar", "Bar"], ["line", "Line"], ["pie", "Pie"], ["doughnut", "Doughnut"]]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = lbl;
+      typeSel.appendChild(opt);
+    }
+    const initType = String(spec.type || spec.chart_type || "bar").toLowerCase();
+    typeSel.value = ["bar", "line", "pie", "doughnut"].includes(initType) ? initType : "bar";
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "copy-btn";
+    pngBtn.textContent = "PNG";
+
+    const csvBtn = document.createElement("button");
+    csvBtn.type = "button";
+    csvBtn.className = "copy-btn";
+    csvBtn.textContent = "CSV";
+
+    controls.append(typeSel, pngBtn, csvBtn);
+    hdr.append(titleWrap, controls);
+
+    const canvasWrap = document.createElement("div");
+    canvasWrap.className = "nemo-chart-canvas-wrap";
+    const cv = document.createElement("canvas");
+    const tip = document.createElement("div");
+    tip.className = "nemo-chart-tip hidden";
+    canvasWrap.append(cv, tip);
+
+    const legend = document.createElement("div");
+    legend.className = "nemo-chart-legend";
+
+    card.append(hdr, canvasWrap, legend);
+    container.appendChild(card);
+
+    let hitTargets = [];
+    const hiddenSeries = new Set();
+
+    function draw() {
+      const ctype = typeSel.value;
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.max(300, canvasWrap.clientWidth || 560);
+      const H = 260;
+      cv.width = W * dpr;
+      cv.height = H * dpr;
+      cv.style.width = `${W}px`;
+      cv.style.height = `${H}px`;
+      const ctx = cv.getContext("2d");
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, W, H);
+      hitTargets = [];
+
+      const labels = spec.labels;
+      const dsList = spec.datasets.map((d, idx) => ({ ...d, _idx: idx }));
+
+      if (ctype === "pie" || ctype === "doughnut") {
+        const ds = dsList.find((d) => !hiddenSeries.has(d._idx)) || dsList[0];
+        if (!ds) return;
+        const vals = labels.map((_, i) => Math.max(0, Number(ds.data[i] || 0)));
+        const total = vals.reduce((a, b) => a + b, 0) || 1;
+        const cx = W / 2, cy = H / 2, r = Math.min(W, H) * 0.39;
+        let ang = -Math.PI / 2;
+        vals.forEach((v, i) => {
+          const slice = (v / total) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.arc(cx, cy, r, ang, ang + slice);
+          ctx.closePath();
+          ctx.fillStyle = CHART_PALETTE[i % CHART_PALETTE.length];
+          ctx.fill();
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          hitTargets.push({
+            kind: "arc",
+            cx,
+            cy,
+            r,
+            r0: ctype === "doughnut" ? r * 0.52 : 0,
+            a0: ang,
+            a1: ang + slice,
+            label: `${labels[i]}: ${v.toLocaleString()} (${((v / total) * 100).toFixed(1)}%)`,
+          });
+          ang += slice;
+        });
+        if (ctype === "doughnut") {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.52, 0, Math.PI * 2);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fill();
+        }
+      } else {
+        const pad = { l: 54, r: 16, t: 16, b: 44 };
+        const pw = W - pad.l - pad.r;
+        const ph = H - pad.t - pad.b;
+        const activeDs = dsList.filter((d) => !hiddenSeries.has(d._idx));
+        const allVals = activeDs.flatMap((d) => (d.data || []).map((x) => Number(x || 0)));
+        const maxV = Math.max(1, ...allVals);
+
+        ctx.strokeStyle = "#E7E3DA";
+        ctx.fillStyle = "#6B6A66";
+        ctx.font = "11px Segoe UI, sans-serif";
+        for (let s = 0; s <= 4; s++) {
+          const y = pad.t + ph - (ph * s) / 4;
+          ctx.beginPath();
+          ctx.moveTo(pad.l, y);
+          ctx.lineTo(W - pad.r, y);
+          ctx.stroke();
+          ctx.fillText(Math.round((maxV * s) / 4).toLocaleString(), 4, y + 4);
+        }
+
+        const slotW = pw / Math.max(1, labels.length);
+        if (ctype === "line") {
+          for (const ds of activeDs) {
+            const col = CHART_PALETTE[ds._idx % CHART_PALETTE.length];
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            labels.forEach((lbl, i) => {
+              const v = Number((ds.data || [])[i] || 0);
+              const x = pad.l + slotW * (i + 0.5);
+              const y = pad.t + ph - (v / maxV) * ph;
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+              hitTargets.push({ kind: "pt", x, y, r: 8, label: `${ds.label || "Value"} — ${lbl}: ${v.toLocaleString()}` });
+            });
+            ctx.stroke();
+            labels.forEach((_lbl, i) => {
+              const v = Number((ds.data || [])[i] || 0);
+              const x = pad.l + slotW * (i + 0.5);
+              const y = pad.t + ph - (v / maxV) * ph;
+              ctx.beginPath();
+              ctx.arc(x, y, 4, 0, Math.PI * 2);
+              ctx.fillStyle = col;
+              ctx.fill();
+            });
+          }
+        } else {
+          const gw = slotW * 0.72;
+          const bw = gw / Math.max(1, activeDs.length);
+          labels.forEach((lbl, i) => {
+            const gx = pad.l + slotW * i + (slotW - gw) / 2;
+            activeDs.forEach((ds, j) => {
+              const v = Number((ds.data || [])[i] || 0);
+              const bh = (v / maxV) * ph;
+              const x = gx + j * bw + 1;
+              const y = pad.t + ph - bh;
+              const w = Math.max(4, bw - 2);
+              ctx.fillStyle = CHART_PALETTE[ds._idx % CHART_PALETTE.length];
+              ctx.fillRect(x, y, w, bh);
+              hitTargets.push({ kind: "rect", x, y, w, h: bh, label: `${ds.label || "Value"} — ${lbl}: ${v.toLocaleString()}` });
+            });
+          });
+        }
+
+        ctx.fillStyle = "#1F1F22";
+        ctx.font = "11px Segoe UI, sans-serif";
+        const stride = Math.max(1, Math.ceil(labels.length / 9));
+        labels.forEach((lbl, i) => {
+          if (i % stride !== 0) return;
+          const x = pad.l + slotW * (i + 0.5);
+          ctx.textAlign = "center";
+          ctx.fillText(String(lbl).slice(0, 12), x, pad.t + ph + 16);
+        });
+      }
+
+      legend.innerHTML = "";
+      const items = (ctype === "pie" || ctype === "doughnut")
+        ? labels.map((l, i) => ({ label: l, color: CHART_PALETTE[i % CHART_PALETTE.length], toggle: false }))
+        : dsList.map((d) => ({ label: d.label || `Series ${d._idx + 1}`, color: CHART_PALETTE[d._idx % CHART_PALETTE.length], idx: d._idx, toggle: true }));
+      for (const it of items) {
+        const span = document.createElement("span");
+        span.className = "nemo-legend-item";
+        span.style.opacity = it.toggle && hiddenSeries.has(it.idx) ? "0.4" : "1";
+        const sw = document.createElement("span");
+        sw.className = "nemo-legend-swatch";
+        sw.style.background = it.color;
+        const tx = document.createElement("span");
+        tx.textContent = it.label;
+        span.append(sw, tx);
+        if (it.toggle) {
+          span.addEventListener("click", () => {
+            if (hiddenSeries.has(it.idx)) hiddenSeries.delete(it.idx);
+            else hiddenSeries.add(it.idx);
+            draw();
+          });
+        }
+        legend.appendChild(span);
+      }
+    }
+
+    cv.addEventListener("mousemove", (e) => {
+      const rect = cv.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      let hit = null;
+      for (const t of hitTargets) {
+        if (t.kind === "rect" && mx >= t.x && mx <= t.x + t.w && my >= t.y && my <= t.y + t.h) {
+          hit = t;
+          break;
+        }
+        if (t.kind === "pt" && Math.hypot(mx - t.x, my - t.y) <= t.r) {
+          hit = t;
+          break;
+        }
+        if (t.kind === "arc") {
+          const dist = Math.hypot(mx - t.cx, my - t.cy);
+          if (dist >= t.r0 && dist <= t.r) {
+            let a = Math.atan2(my - t.cy, mx - t.cx);
+            if (a < -Math.PI / 2) a += Math.PI * 2;
+            if (a >= t.a0 && a <= t.a1) {
+              hit = t;
+              break;
+            }
+          }
+        }
+      }
+      if (hit) {
+        tip.textContent = hit.label;
+        tip.classList.remove("hidden");
+        tip.style.left = `${Math.min(mx + 10, (canvasWrap.clientWidth || 300) - 160)}px`;
+        tip.style.top = `${Math.max(4, my - 26)}px`;
+      } else {
+        tip.classList.add("hidden");
+      }
+    });
+    cv.addEventListener("mouseleave", () => tip.classList.add("hidden"));
+    typeSel.addEventListener("change", draw);
+
+    pngBtn.addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.download = `${(spec.title || "nemo-chart").replace(/[^a-z0-9_-]+/gi, "_")}.png`;
+      a.href = cv.toDataURL("image/png");
+      a.click();
+    });
+    csvBtn.addEventListener("click", () => {
+      const rows = [["Label", ...spec.datasets.map((d, i) => d.label || `Series ${i + 1}`)]];
+      spec.labels.forEach((l, i) => rows.push([l, ...spec.datasets.map((d) => (d.data || [])[i] ?? "")]));
+      const txt = rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([txt], { type: "text/csv;charset=utf-8" }));
+      a.download = `${(spec.title || "nemo-chart").replace(/[^a-z0-9_-]+/gi, "_")}.csv`;
+      a.click();
+    });
+
+    requestAnimationFrame(draw);
+  }
+
   function renderMarkdownInto(container, mdText) {
     container.innerHTML = "";
     const text = (mdText || "").replace(/\r\n/g, "\n");
@@ -210,6 +507,10 @@
         }
         i++;
         const rawCode = codeLines.join("\n");
+        if (lang.toLowerCase() === "nemo-chart") {
+          renderInteractiveChartBlock(container, rawCode);
+          continue;
+        }
         const block = document.createElement("div");
         block.className = "code-block";
         const head = document.createElement("div");
@@ -829,7 +1130,32 @@
             ? "blocked"
             : `done (${ev.length || text.length} chars)`;
           last.resEl.textContent = text;
-          if (isErr) last.row.classList.add("error");
+          if (isErr) {
+            last.row.classList.add("error");
+          } else if (last.name === "generate_chart" || last.name === "generate_report") {
+            const m = text.match(/^Generated .*? at (.+?) \(\d+/);
+            if (m && m[1]) {
+              const filePath = m[1].trim();
+              const actions = document.createElement("div");
+              actions.className = "report-file-actions";
+              const base = `/api/files/download?path=${encodeURIComponent(filePath)}${pageToken ? `&token=${encodeURIComponent(pageToken)}` : ""}`;
+              if (/\.(html|pdf)$/i.test(filePath)) {
+                const openLink = document.createElement("a");
+                openLink.className = "report-action-pill primary";
+                openLink.href = `${base}&inline=1`;
+                openLink.target = "_blank";
+                openLink.rel = "noopener";
+                openLink.textContent = /\.html$/i.test(filePath) ? "Open Interactive Chart" : "Open PDF";
+                actions.appendChild(openLink);
+              }
+              const dlLink = document.createElement("a");
+              dlLink.className = "report-action-pill";
+              dlLink.href = base;
+              dlLink.textContent = `Download ${filePath.split(/[\\/]/).pop()}`;
+              actions.appendChild(dlLink);
+              last.row.appendChild(actions);
+            }
+          }
         }
       } else if (ev.type === "approval_request") {
         showApproval(ev);
