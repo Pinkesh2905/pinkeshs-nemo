@@ -42,6 +42,7 @@
   const approvalReason = qs("approval-reason");
   const approvalArgs = qs("approval-args");
   const approveBtn = qs("approve-btn");
+  const approveSessionBtn = qs("approve-session-btn");
   const denyBtn = qs("deny-btn");
 
   const THINKING_LABELS = {
@@ -607,21 +608,23 @@
     approvalModal.classList.remove("hidden");
   }
 
-  function resolveApproval(approved) {
+  function resolveApproval(approved, allowSession = false) {
     if (!pendingApprovalId) return;
     ws?.send(
       JSON.stringify({
         type: "approval_response",
         request_id: pendingApprovalId,
         approved,
+        allow_session: Boolean(approved && allowSession),
       })
     );
     pendingApprovalId = null;
     approvalModal.classList.add("hidden");
   }
 
-  approveBtn.addEventListener("click", () => resolveApproval(true));
-  denyBtn.addEventListener("click", () => resolveApproval(false));
+  approveBtn.addEventListener("click", () => resolveApproval(true, false));
+  approveSessionBtn?.addEventListener("click", () => resolveApproval(true, true));
+  denyBtn.addEventListener("click", () => resolveApproval(false, false));
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && pendingApprovalId) resolveApproval(false);
   });

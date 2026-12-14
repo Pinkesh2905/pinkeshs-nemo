@@ -15,7 +15,7 @@ from nemo.config import NemoConfig
 from nemo.llm import NemotronClient, StreamCallbacks, parse_tool_arguments
 from nemo.mcp_manager import MCPManager
 from nemo.memory import SessionStore, append_memory_line, load_memory_text, new_session_id
-from nemo.safety import Mode, SafetyPolicy, is_dangerous_click, redact_args
+from nemo.safety import Mode, SafetyPolicy, redact_args
 from nemo.skills import SkillRegistry
 from nemo.tools.builtin import ToolSpec
 
@@ -445,148 +445,177 @@ class AgentSession:
         )
 
         last_answer = ""
-        steps = 0
+        total_steps = 0
+        continuations = 0
+        max_continuations = max(0, int(getattr(self.config, "max_continuations", 0)))
         try:
-            for step in range(1, self.config.max_steps + 1):
-                if cancel_event and cancel_event.is_set():
-                    return TurnResult(
-                        answer=last_answer, steps=steps, stopped_reason="cancelled"
+            while True:
+                exhausted_cycle = False
+                for step in range(1, self.config.max_steps + 1):
+                    if cancel_event and cancel_event.is_set():
+                        return TurnResult(
+                            answer=last_answer, steps=total_steps, stopped_reason="cancelled"
+                        )
+                    if (
+                        self.config.max_runtime_seconds > 0
+                        and (time.monotonic() - started_at) > self.config.max_runtime_seconds
+                    ):
+                        return TurnResult(
+                            answer=last_answer, steps=total_steps, stopped_reason="max_runtime"
+                        )
+
+                    compact_tool_outputs(
+                        self.messages, keep_full=self.config.keep_full_tool_results
                     )
-                if (
-                    self.config.max_runtime_seconds > 0
-                    and (time.monotonic() - started_at) > self.config.max_runtime_seconds
-                ):
-                    return TurnResult(
-                        answer=last_answer, steps=steps, stopped_reason="max_runtime"
+                    await self._maybe_summarize_history(callbacks)
+
+                    total_steps += 1
+                    if callbacks:
+                        await _emit(callbacks.on_step, step, self.config.max_steps)
+
+                    tool_schemas = self.visible_tool_schemas()
+                    response = await self.llm.chat_stream(
+                        messages=self.messages,
+                        tools=tool_schemas or None,
+                        model=self.model,
+                        enable_thinking=self.enable_thinking,
+                        reasoning_budget=self.reasoning_budget,
+                        callbacks=stream_cb,
                     )
 
+                    assistant_msg: dict[str, Any] = {
+                        "role": "assistant",
+                        "content": response.content,
+                    }
+                    if response.tool_calls:
+                        assistant_msg["tool_calls"] = [
+                            {
+                                "id": tc.id,
+                                "type": "function",
+                                "function": {
+                                    "name": tc.name,
+                                    "arguments": tc.arguments,
+                                },
+                            }
+                            for tc in response.tool_calls
+                        ]
+                    # Reasoning is never added back to conversation history.
+                    self.messages.append(assistant_msg)
+                    last_answer = response.content
+
+                    if not response.tool_calls:
+                        return TurnResult(
+                            answer=response.content,
+                            steps=total_steps,
+                            stopped_reason="completed",
+                        )
+
+                    visible_map = self.visible_tool_specs()
+                    for tc in response.tool_calls:
+                        if cancel_event and cancel_event.is_set():
+                            self._repair_dangling_tool_calls(baseline_len)
+                            return TurnResult(
+                                answer=last_answer, steps=total_steps, stopped_reason="cancelled"
+                            )
+
+                        args, parse_err = parse_tool_arguments(tc.arguments)
+                        display_args = (
+                            redact_args(args)
+                            if args is not None
+                            else {"raw": tc.arguments[:120]}
+                        )
+                        if callbacks:
+                            await _emit(callbacks.on_tool_start, tc.name, display_args)
+
+                        if parse_err is not None or args is None:
+                            result = parse_err or "Error: invalid tool arguments."
+                            self._audit(tc.name, {"raw": tc.arguments[:120]}, "error", result)
+                        elif tc.name not in visible_map:
+                            if tc.name in self.tools:
+                                result = (
+                                    f"Blocked: tool '{tc.name}' is not available in "
+                                    f"{self.safety.mode} mode."
+                                )
+                                self._audit(tc.name, args, "blocked", result)
+                            else:
+                                result = f"Error: tool '{tc.name}' is not available."
+                                self._audit(tc.name, args, "error", result)
+                        else:
+                            spec = visible_map[tc.name]
+                            preflight_err = spec.preflight(args) if spec.preflight else None
+                            if preflight_err is not None:
+                                result = preflight_err
+                                self._audit(tc.name, args, "blocked", result)
+                            else:
+                                needed_approval = self.safety.requires_approval(
+                                    tc.name, args, spec.is_write
+                                )
+                                allowed, deny_msg = await self.safety.authorize(
+                                    tool_name=tc.name,
+                                    args=args,
+                                    is_write_tool=spec.is_write,
+                                    reason=f"Execute {tc.name} in {self.safety.mode} mode.",
+                                )
+                                if not allowed:
+                                    result = deny_msg
+                                    decision = (
+                                        "denied"
+                                        if deny_msg.startswith("User denied")
+                                        else "blocked"
+                                    )
+                                    self._audit(tc.name, args, decision, deny_msg)
+                                else:
+                                    decision = "approved" if needed_approval else "allowed"
+                                    self._audit(tc.name, args, decision)
+                                    try:
+                                        result = await spec.handler(args)
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        result = f"Error: {exc}"
+
+                        if callbacks:
+                            await _emit(callbacks.on_tool_end, tc.name, result)
+                        self.messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": str(result),
+                            }
+                        )
+
+                    if step == self.config.max_steps:
+                        exhausted_cycle = True
+
+                if not exhausted_cycle or continuations >= max_continuations:
+                    break
+
+                continuations += 1
+                if callbacks:
+                    await _emit(
+                        callbacks.on_status,
+                        f"Reached {self.config.max_steps} steps — checkpointing progress and continuing ({continuations}/{max_continuations})...",
+                    )
                 compact_tool_outputs(
                     self.messages, keep_full=self.config.keep_full_tool_results
                 )
                 await self._maybe_summarize_history(callbacks)
-
-                steps = step
-                if callbacks:
-                    await _emit(callbacks.on_step, step, self.config.max_steps)
-
-                tool_schemas = self.visible_tool_schemas()
-                response = await self.llm.chat_stream(
-                    messages=self.messages,
-                    tools=tool_schemas or None,
-                    model=self.model,
-                    enable_thinking=self.enable_thinking,
-                    reasoning_budget=self.reasoning_budget,
-                    callbacks=stream_cb,
+                self.messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            f"[System Checkpoint {continuations}/{max_continuations}: The previous "
+                            f"{self.config.max_steps}-step cycle ended before finishing the task. "
+                            "Review your progress above carefully: do NOT repeat already-finished "
+                            "steps or failed click loops. Inspect current live state if needed, "
+                            "adjust your approach if anything was stuck, and complete only the "
+                            "remaining pending work carefully.]"
+                        ),
+                    }
                 )
 
-                assistant_msg: dict[str, Any] = {
-                    "role": "assistant",
-                    "content": response.content,
-                }
-                if response.tool_calls:
-                    assistant_msg["tool_calls"] = [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.name,
-                                "arguments": tc.arguments,
-                            },
-                        }
-                        for tc in response.tool_calls
-                    ]
-                # Reasoning is never added back to conversation history.
-                self.messages.append(assistant_msg)
-                last_answer = response.content
-
-                if not response.tool_calls:
-                    return TurnResult(
-                        answer=response.content,
-                        steps=steps,
-                        stopped_reason="completed",
-                    )
-
-                visible_map = self.visible_tool_specs()
-                for tc in response.tool_calls:
-                    if cancel_event and cancel_event.is_set():
-                        self._repair_dangling_tool_calls(baseline_len)
-                        return TurnResult(
-                            answer=last_answer, steps=steps, stopped_reason="cancelled"
-                        )
-
-                    args, parse_err = parse_tool_arguments(tc.arguments)
-                    display_args = (
-                        redact_args(args)
-                        if args is not None
-                        else {"raw": tc.arguments[:120]}
-                    )
-                    if callbacks:
-                        await _emit(callbacks.on_tool_start, tc.name, display_args)
-
-                    if parse_err is not None or args is None:
-                        result = parse_err or "Error: invalid tool arguments."
-                        self._audit(tc.name, {"raw": tc.arguments[:120]}, "error", result)
-                    elif tc.name not in visible_map:
-                        if tc.name in self.tools:
-                            result = (
-                                f"Blocked: tool '{tc.name}' is not available in "
-                                f"{self.safety.mode} mode."
-                            )
-                            self._audit(tc.name, args, "blocked", result)
-                        else:
-                            result = f"Error: tool '{tc.name}' is not available."
-                            self._audit(tc.name, args, "error", result)
-                    else:
-                        spec = visible_map[tc.name]
-                        preflight_err = spec.preflight(args) if spec.preflight else None
-                        if preflight_err is not None:
-                            result = preflight_err
-                            self._audit(tc.name, args, "blocked", result)
-                        else:
-                            allowed, deny_msg = await self.safety.authorize(
-                                tool_name=tc.name,
-                                args=args,
-                                is_write_tool=spec.is_write,
-                                reason=f"Execute {tc.name} in {self.safety.mode} mode.",
-                            )
-                            if not allowed:
-                                result = deny_msg
-                                decision = (
-                                    "denied"
-                                    if deny_msg.startswith("User denied")
-                                    else "blocked"
-                                )
-                                self._audit(tc.name, args, decision, deny_msg)
-                            else:
-                                needed_approval = spec.is_write or (
-                                    tc.name.split("__", 1)[-1] == "browser_click"
-                                    and is_dangerous_click(str(args.get("element", "")))
-                                )
-                                decision = (
-                                    "approved"
-                                    if (needed_approval and not self.safety.session_allow_edits)
-                                    else "allowed"
-                                )
-                                self._audit(tc.name, args, decision)
-                                try:
-                                    result = await spec.handler(args)
-                                except asyncio.CancelledError:
-                                    raise
-                                except Exception as exc:
-                                    result = f"Error: {exc}"
-
-                    if callbacks:
-                        await _emit(callbacks.on_tool_end, tc.name, result)
-                    self.messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": str(result),
-                        }
-                    )
-
             return TurnResult(
-                answer=last_answer, steps=steps, stopped_reason="max_steps"
+                answer=last_answer, steps=total_steps, stopped_reason="max_steps"
             )
         except asyncio.CancelledError:
             self._repair_dangling_tool_calls(baseline_len)

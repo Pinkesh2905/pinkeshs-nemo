@@ -9,13 +9,21 @@ from typing import Any
 
 from nemo.agent import (
     COMPACTED_TOOL_PLACEHOLDER,
+    AgentCallbacks,
     AgentSession,
     compact_tool_outputs,
 )
 from nemo.config import NemoConfig
 from nemo.llm import NemotronClient
 from nemo.ratelimit import SharedRateLimiter
-from nemo.safety import SafetyPolicy, is_dangerous_click, is_url_allowed
+from nemo.safety import (
+    READ_BROWSER_TOOLS,
+    ApprovalRequest,
+    SafetyPolicy,
+    is_critical_click,
+    is_dangerous_click,
+    is_url_allowed,
+)
 from nemo.tools.builtin import ToolSpec
 
 
@@ -247,6 +255,131 @@ def test_auto_summarization_triggers_when_history_exceeds_budget(tmp_path: Path)
         assert res.answer == "Done"
         assert any(
             "[Earlier conversation summary]" in str(m.get("content", ""))
+            for m in session.messages
+        )
+
+    asyncio.run(_run())
+
+
+def test_critical_approval_policy_prompts_only_for_critical_actions(tmp_path: Path) -> None:
+    async def _run() -> None:
+        prompted: list[str] = []
+
+        async def approve(req: ApprovalRequest) -> bool:
+            prompted.append(f"{req.tool_name}:{req.args.get('element', req.args.get('command', ''))}")
+            return True
+
+        assert "browser_find" in READ_BROWSER_TOOLS
+        assert "browser_take_screenshot" in READ_BROWSER_TOOLS
+        assert is_critical_click("Delete Customer")
+        assert is_critical_click("Publish App")
+        assert not is_critical_click("Add Block")
+        assert not is_critical_click("+")
+        assert not is_critical_click("Save field")
+
+        safety = SafetyPolicy(
+            mode="edit",
+            allowed_roots=[tmp_path],
+            allowed_hosts=["app.vezapp.com"],
+            approve_fn=approve,
+            approval_policy="critical",
+        )
+
+        # Routine UI actions execute without prompting
+        for name, args, is_write in (
+            ("playwright__browser_find", {"text": "Add Block"}, False),
+            ("playwright__browser_click", {"element": "Add Block"}, False),
+            ("playwright__browser_click", {"element": "+"}, False),
+            ("playwright__browser_type", {"element": "Customer Name", "text": "Acme"}, True),
+            ("playwright__browser_fill_form", {"fields": [{"name": "City", "value": "Pune"}]}, True),
+        ):
+            ok, msg = await safety.authorize(name, args, is_write_tool=is_write)
+            assert ok, f"Expected {name} to pass without blocking: {msg}"
+
+        assert prompted == []
+
+        # Passwords remain blocked without even prompting
+        ok_pw, _ = await safety.authorize(
+            "playwright__browser_type",
+            {"element": "Password", "text": "hunter2"},
+            is_write_tool=True,
+        )
+        assert not ok_pw
+        assert prompted == []
+
+        # Critical actions DO require approval
+        ok_del, _ = await safety.authorize(
+            "playwright__browser_click",
+            {"element": "Delete App"},
+            is_write_tool=False,
+        )
+        assert ok_del
+        ok_pub, _ = await safety.authorize(
+            "playwright__browser_click",
+            {"element": "Publish App"},
+            is_write_tool=False,
+        )
+        assert ok_pub
+        ok_cmd, _ = await safety.authorize(
+            "run_command",
+            {"command": "echo hi"},
+            is_write_tool=True,
+        )
+        assert ok_cmd
+        assert len(prompted) == 3
+
+    asyncio.run(_run())
+
+
+def test_auto_continuation_completes_task_past_max_steps(tmp_path: Path) -> None:
+    async def _run() -> None:
+        async def noop_tool(args: dict[str, Any]) -> str:
+            return "ok"
+
+        tools = {
+            "read_file": ToolSpec(
+                name="read_file",
+                description="read",
+                parameters={"type": "object", "properties": {}},
+                is_write=False,
+                handler=noop_tool,
+            )
+        }
+        # max_steps=2, max_continuations=1 -> step 1 tool, step 2 tool (triggers checkpoint),
+        # continuation step 1 -> final completed answer!
+        streams = [
+            [_chunk(tool_calls=[_tc(0, "c1", "read_file", "{}")])],
+            [_chunk(tool_calls=[_tc(0, "c2", "read_file", "{}")])],
+            [_chunk(content="Finished remaining steps cleanly.")],
+        ]
+
+        class FakeCompletions:
+            async def create(self, **kwargs: Any):
+                return _aiter(streams.pop(0))
+
+        cfg = NemoConfig(
+            allowed_roots=[str(tmp_path)],
+            max_steps=2,
+            max_continuations=1,
+        )
+        llm = NemotronClient(
+            cfg,
+            api_key="test",
+            rate_limiter=SharedRateLimiter(min_gap=0.0),
+            client=SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions())),  # type: ignore[arg-type]
+        )
+        safety = SafetyPolicy(mode="readonly", allowed_roots=[tmp_path])
+        session = AgentSession(config=cfg, llm=llm, safety=safety, tools=tools)
+
+        statuses: list[str] = []
+        cb = AgentCallbacks(on_status=statuses.append)
+        res = await session.run_turn("Do 3 things", callbacks=cb)
+        assert res.stopped_reason == "completed"
+        assert res.steps == 3
+        assert res.answer == "Finished remaining steps cleanly."
+        assert any("checkpointing progress" in s.lower() for s in statuses)
+        assert any(
+            "[System Checkpoint 1/1" in str(m.get("content", ""))
             for m in session.messages
         )
 

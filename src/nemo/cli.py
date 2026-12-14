@@ -296,6 +296,7 @@ def _make_session(
         allowed_roots=roots,
         allowed_hosts=cfg.allowed_hosts,
         approve_fn=_make_cli_approver(style),
+        approval_policy=cfg.approval_policy,  # type: ignore[arg-type]
     )
 
     skill_registry = SkillRegistry(get_skills_dirs(cfg))

@@ -464,6 +464,7 @@ def _build_session_for_ws(
         allowed_roots=cfg.resolved_roots(),
         allowed_hosts=cfg.allowed_hosts,
         approve_fn=approve_fn,
+        approval_policy=cfg.approval_policy,  # type: ignore[arg-type]
     )
     tools = build_builtin_tools(
         safety=safety,
@@ -614,6 +615,8 @@ async def _handle_ws_session(websocket: WebSocket, deps: _AppDeps) -> None:
             if msg_type == "approval_response":
                 req_id = str(data.get("request_id", ""))
                 approved = bool(data.get("approved", False))
+                if approved and bool(data.get("allow_session", False)):
+                    session.safety.session_allow_edits = True
                 fut = pending_approvals.get(req_id)
                 if fut and not fut.done():
                     fut.set_result(approved)

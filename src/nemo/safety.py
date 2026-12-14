@@ -12,6 +12,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 Mode = Literal["readonly", "edit"]
+ApprovalPolicy = Literal["strict", "critical"]
 
 READ_BROWSER_TOOLS: frozenset[str] = frozenset(
     {
@@ -22,6 +23,24 @@ READ_BROWSER_TOOLS: frozenset[str] = frozenset(
         "browser_hover",
         "browser_tabs",
         "browser_wait_for",
+        "browser_find",
+        "browser_take_screenshot",
+        "browser_console_messages",
+        "browser_network_requests",
+        "browser_resize",
+    }
+)
+
+# Routine browser UI editing tools (skipped from prompting when approval_policy == "critical").
+_ROUTINE_EDIT_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_type",
+        "browser_fill_form",
+        "browser_select_option",
+        "browser_press_key",
+        "browser_check",
+        "browser_uncheck",
+        "browser_drag",
     }
 )
 
@@ -29,6 +48,14 @@ DANGER_CLICK_RE = re.compile(
     r"\b(rerun|re-run|stop|delete|remove|restore|roll ?back|save|publish|archive|"
     r"clone|copy workflow|export|download|submit|confirm|discard|undo|redo|trial|"
     r"generate|api key|add|start|turn off|turn on|disable|enable|bulk|upload)\b|^\s*\+\s*$",
+    re.IGNORECASE,
+)
+
+# High-impact / irreversible clicks that always require user confirmation under critical policy.
+CRITICAL_CLICK_RE = re.compile(
+    r"\b(delete|remove|drop|destroy|purge|wipe|discard|publish|deploy|"
+    r"rerun|re-run|archive|disable|turn off|revoke|reset|submit|confirm|"
+    r"export|download|upload|bulk|pay|purchase|generate|api key|logout|sign out)\b",
     re.IGNORECASE,
 )
 
@@ -123,6 +150,11 @@ def is_dangerous_click(element_label: str) -> bool:
     return bool(DANGER_CLICK_RE.search(str(element_label or "")))
 
 
+def is_critical_click(element_label: str) -> bool:
+    """Return True only if a browser_click target is destructive, live-publishing, or high-risk."""
+    return bool(CRITICAL_CLICK_RE.search(str(element_label or "")))
+
+
 def check_sensitive_browser_input(tool_name: str, args: dict[str, Any]) -> str | None:
     """Block typing or filling passwords, API keys, or tokens into web forms."""
     base_name = tool_name.split("__", 1)[-1]
@@ -190,10 +222,16 @@ class SafetyPolicy:
         allowed_hosts: list[str] | None = None,
         approve_fn: ApprovalCallback | None = None,
         session_allow_edits: bool = False,
+        approval_policy: ApprovalPolicy = "strict",
     ) -> None:
         if mode not in ("readonly", "edit"):
             raise ValueError(f"Invalid mode {mode!r}; expected 'readonly' or 'edit'.")
+        if approval_policy not in ("strict", "critical"):
+            raise ValueError(
+                f"Invalid approval_policy {approval_policy!r}; expected 'strict' or 'critical'."
+            )
         self.mode: Mode = mode
+        self.approval_policy: ApprovalPolicy = approval_policy
         self.allowed_roots: list[Path] = [
             r.expanduser().resolve() for r in (allowed_roots or [Path.cwd()])
         ]
@@ -235,6 +273,24 @@ class SafetyPolicy:
         res = self.approve_fn(req)
         return await res if asyncio.iscoroutine(res) else bool(res)
 
+    def requires_approval(
+        self, tool_name: str, args: dict[str, Any], is_write_tool: bool
+    ) -> bool:
+        """Return True when this call would prompt the user under the active policy."""
+        if self.session_allow_edits:
+            return False
+        base_name = tool_name.split("__", 1)[-1]
+        if base_name == "browser_click":
+            label = str(args.get("element", ""))
+            if self.approval_policy == "critical":
+                return is_critical_click(label)
+            return is_dangerous_click(label)
+        if not is_write_tool:
+            return False
+        if self.approval_policy == "critical" and base_name in _ROUTINE_EDIT_TOOLS:
+            return False
+        return True
+
     async def authorize(
         self,
         tool_name: str,
@@ -261,11 +317,16 @@ class SafetyPolicy:
 
         if base_name == "browser_click":
             label = str(args.get("element", ""))
-            if is_dangerous_click(label):
+            flagged = (
+                is_critical_click(label)
+                if self.approval_policy == "critical"
+                else is_dangerous_click(label)
+            )
+            if flagged and not self.session_allow_edits:
                 approved = await self._request_approval(
                     tool_name,
                     args,
-                    reason=f"Click target {label!r} matched dangerous-action guard.",
+                    reason=f"Critical action {label!r} requires your confirmation.",
                 )
                 if not approved:
                     return (
@@ -280,13 +341,16 @@ class SafetyPolicy:
         if self.session_allow_edits:
             return True, ""
 
+        if self.approval_policy == "critical" and base_name in _ROUTINE_EDIT_TOOLS:
+            return True, ""
+
         if self.approve_fn is None:
             return False, "Blocked: no approval handler is available."
 
         approved = await self._request_approval(
             tool_name,
             args,
-            reason=reason or "Action modifies state or executes a command.",
+            reason=reason or "Critical action modifies files, runs commands, or executes sensitive operations.",
         )
         if not approved:
             return False, f"User denied {tool_name}."

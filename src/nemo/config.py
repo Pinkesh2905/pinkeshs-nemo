@@ -110,12 +110,14 @@ class NemoConfig:
     reasoning_budget: int = 1024
     enable_thinking: bool = True
     max_steps: int = 80
+    max_continuations: int = 2
     max_tool_chars: int = 15000
     keep_full_tool_results: int = 3
     history_char_budget: int = 60000
     rpm_limit: int = 40
     min_request_gap: float = 1.6
     mode: str = "readonly"
+    approval_policy: str = "critical"  # "critical" or "strict"
     allowed_roots: list[str] = field(default_factory=list)
     allowed_hosts: list[str] = field(
         default_factory=lambda: ["clappia.com", "app.vezapp.com"]
@@ -148,6 +150,7 @@ _INT_FIELDS = {
     "max_tokens",
     "reasoning_budget",
     "max_steps",
+    "max_continuations",
     "max_tool_chars",
     "keep_full_tool_results",
     "history_char_budget",
@@ -218,6 +221,10 @@ def load_config(config_path: Path | None = None) -> NemoConfig:
 
     if cfg.mode not in {"readonly", "edit"}:
         raise ValueError(f"Invalid mode {cfg.mode!r}; expected 'readonly' or 'edit'.")
+    if cfg.approval_policy not in {"critical", "strict"}:
+        raise ValueError(
+            f"Invalid approval_policy {cfg.approval_policy!r}; expected 'critical' or 'strict'."
+        )
     cfg.model = _RETIRED_MODEL_MAP.get(cfg.model, cfg.model)
     cfg.alt_model = _RETIRED_MODEL_MAP.get(cfg.alt_model, cfg.alt_model)
     return cfg
