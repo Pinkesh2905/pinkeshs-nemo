@@ -75,11 +75,23 @@
         </div>
 
         <div class="meters-right">
-          <label class="pill-select">
-            <span>Model</span>
-            <select id="model-select"></select>
-          </label>
+          <div class="nemo-select" id="model-dropdown">
+            <button
+              type="button"
+              id="model-trigger"
+              class="pill-select nemo-select-trigger"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              title="Switch AI model"
+            >
+              <span class="nemo-select-kicker">Model</span>
+              <span id="model-trigger-label" class="nemo-select-value">Loading...</span>
+              <svg class="nemo-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div id="model-menu" class="nemo-menu nemo-menu-right hidden" role="listbox" aria-label="Select model"></div>
+          </div>
           <div class="sr-only" aria-hidden="true">
+            <select id="model-select"></select>
             <select id="thinking-select">
               <option value="fast">Fast (512)</option>
               <option value="balanced" selected>Balanced (1024)</option>
@@ -172,13 +184,21 @@
               <button id="quick-remember-btn" type="button" class="tool-chip" title="Save a note to memory.md">
                 <span>+</span> Memory
               </button>
-              <button id="tools-mode-btn" type="button" class="tool-chip" title="Toggle readonly / edit mode">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
-                <span id="composer-mode-label">Mode: readonly</span>
-              </button>
-              <button id="composer-thinking-btn" type="button" class="tool-chip" title="Cycle thinking speed">
-                <span id="composer-thinking-label">Thinking: Balanced</span>
-              </button>
+              <div class="nemo-select" id="mode-dropdown">
+                <button id="tools-mode-btn" type="button" class="tool-chip nemo-select-trigger" aria-haspopup="listbox" aria-expanded="false" title="Choose execution safety mode">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
+                  <span id="composer-mode-label">Mode: readonly</span>
+                  <svg class="nemo-caret" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div id="mode-menu" class="nemo-menu nemo-menu-up hidden" role="listbox" aria-label="Select execution mode"></div>
+              </div>
+              <div class="nemo-select" id="thinking-dropdown">
+                <button id="composer-thinking-btn" type="button" class="tool-chip nemo-select-trigger" aria-haspopup="listbox" aria-expanded="false" title="Choose reasoning depth">
+                  <span id="composer-thinking-label">Thinking: Balanced</span>
+                  <svg class="nemo-caret" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div id="thinking-menu" class="nemo-menu nemo-menu-up hidden" role="listbox" aria-label="Select thinking depth"></div>
+              </div>
             </div>
             <button id="send-btn" type="submit" class="send-orb-btn" title="Send message">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>

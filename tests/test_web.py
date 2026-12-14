@@ -90,6 +90,9 @@ def test_web_http_auth_and_rejected_ws_origin(tmp_path: Path) -> None:
         assert "Export PDF / Excel Report" in ok.text
         assert 'id="mode-select"' in ok.text
         assert 'id="thinking-select"' in ok.text
+        assert 'id="model-dropdown"' in ok.text
+        assert 'id="mode-menu"' in ok.text
+        assert 'id="thinking-menu"' in ok.text
         assert "/static/app.js?v=" in ok.text
         assert "no-store" in ok.headers.get("cache-control", "")
 

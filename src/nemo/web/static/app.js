@@ -13,8 +13,16 @@
   const auditListEl = qs("audit-list");
   const refreshAuditBtn = qs("refresh-audit-btn");
   const modelSelect = qs("model-select");
+  const modelDropdown = qs("model-dropdown");
+  const modelTrigger = qs("model-trigger");
+  const modelTriggerLabel = qs("model-trigger-label");
+  const modelMenu = qs("model-menu");
   const thinkingSelect = qs("thinking-select");
+  const thinkingDropdown = qs("thinking-dropdown");
+  const thinkingMenu = qs("thinking-menu");
   const modeSelect = qs("mode-select");
+  const modeDropdown = qs("mode-dropdown");
+  const modeMenu = qs("mode-menu");
   const composerModeLabel = qs("composer-mode-label");
   const composerThinkingLabel = qs("composer-thinking-label");
   const toolsModeBtn = qs("tools-mode-btn");
@@ -52,7 +60,221 @@
     deep: "Deep",
     off: "Off",
   };
-  const THINKING_ORDER = ["fast", "balanced", "deep", "off"];
+
+  const MODE_ITEMS = [
+    {
+      value: "readonly",
+      title: "Read-only",
+      badge: "Safe",
+      desc: "Browse, inspect logs, run SQL & export reports",
+    },
+    {
+      value: "edit",
+      title: "Edit Mode",
+      badge: "Write",
+      desc: "Allow file edits, shell commands & app building",
+    },
+  ];
+
+  const THINKING_ITEMS = [
+    { value: "fast", title: "Fast", badge: "512", desc: "Quick everyday answers & low latency" },
+    { value: "balanced", title: "Balanced", badge: "1024", desc: "Best mix of reasoning speed and depth" },
+    { value: "deep", title: "Deep", badge: "4096", desc: "Complex audits, multi-table SQL & debugging" },
+    { value: "off", title: "Off", badge: "Direct", desc: "Skip reasoning block for instant replies" },
+  ];
+
+  function describeModel(slug) {
+    const shortName = (slug || "").split("/").pop() || slug;
+    if (/lightning/i.test(slug)) {
+      return {
+        value: slug,
+        short: "Lightning 30B",
+        title: "Nemotron 3.5 Lightning (30B)",
+        badge: "Fast",
+        desc: "Speedy everyday coding, SQL & tool calls",
+      };
+    }
+    if (/super/i.test(slug)) {
+      return {
+        value: slug,
+        short: "Super VL 120B",
+        title: "Nemotron 3.5 Super VL (120B)",
+        badge: "Pro",
+        desc: "Deeper reasoning, vision & complex audits",
+      };
+    }
+    return { value: slug, short: shortName, title: shortName, badge: "", desc: slug };
+  }
+
+  const openMenus = new Set();
+
+  function closeAllMenus(except = null) {
+    for (const ctrl of openMenus) {
+      if (ctrl !== except) ctrl.close();
+    }
+  }
+
+  document.addEventListener("click", (e) => {
+    for (const ctrl of openMenus) {
+      if (ctrl.isOpen() && !ctrl.wrapperEl.contains(e.target)) {
+        ctrl.close();
+      }
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllMenus();
+  });
+
+  function createCheckSvg() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2.5");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    poly.setAttribute("points", "20 6 9 17 4 12");
+    svg.appendChild(poly);
+    return svg;
+  }
+
+  function createCustomMenu({ wrapperEl, triggerEl, menuEl, items = [], value = "", header = "", onSelect }) {
+    let currentItems = items.slice();
+    let currentValue = value;
+    let isOpenState = false;
+
+    function render() {
+      menuEl.innerHTML = "";
+      if (header) {
+        const hdr = document.createElement("div");
+        hdr.className = "nemo-menu-header";
+        hdr.textContent = header;
+        menuEl.appendChild(hdr);
+      }
+      for (const item of currentItems) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nemo-menu-item" + (item.value === currentValue ? " active" : "");
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", item.value === currentValue ? "true" : "false");
+        btn.dataset.value = item.value;
+
+        const main = document.createElement("div");
+        main.className = "nemo-menu-main";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "nemo-menu-title-row";
+        const titleEl = document.createElement("span");
+        titleEl.className = "nemo-menu-title";
+        titleEl.textContent = item.title;
+        titleRow.appendChild(titleEl);
+        if (item.badge) {
+          const badgeEl = document.createElement("span");
+          badgeEl.className = "nemo-menu-badge";
+          badgeEl.textContent = item.badge;
+          titleRow.appendChild(badgeEl);
+        }
+        main.appendChild(titleRow);
+        if (item.desc) {
+          const descEl = document.createElement("div");
+          descEl.className = "nemo-menu-desc";
+          descEl.textContent = item.desc;
+          main.appendChild(descEl);
+        }
+
+        const check = document.createElement("span");
+        check.className = "nemo-menu-check";
+        check.appendChild(createCheckSvg());
+
+        btn.append(main, check);
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const prev = currentValue;
+          currentValue = item.value;
+          render();
+          ctrl.close();
+          if (onSelect && (prev !== item.value || item.alwaysNotify)) {
+            onSelect(item.value, item);
+          }
+          triggerEl.focus();
+        });
+        menuEl.appendChild(btn);
+      }
+    }
+
+    function clampHorizontal() {
+      menuEl.style.transform = "";
+      const rect = menuEl.getBoundingClientRect();
+      const pad = 10;
+      let shiftX = 0;
+      if (rect.right > window.innerWidth - pad) {
+        shiftX = (window.innerWidth - pad) - rect.right;
+      } else if (rect.left < pad) {
+        shiftX = pad - rect.left;
+      }
+      if (shiftX !== 0) menuEl.style.transform = `translateX(${Math.round(shiftX)}px)`;
+    }
+
+    const ctrl = {
+      wrapperEl,
+      isOpen: () => isOpenState,
+      open() {
+        closeAllMenus(ctrl);
+        render();
+        isOpenState = true;
+        wrapperEl.classList.add("is-open");
+        menuEl.classList.remove("hidden");
+        triggerEl.setAttribute("aria-expanded", "true");
+        requestAnimationFrame(clampHorizontal);
+      },
+      close() {
+        if (!isOpenState) return;
+        isOpenState = false;
+        wrapperEl.classList.remove("is-open");
+        menuEl.classList.add("hidden");
+        menuEl.style.transform = "";
+        triggerEl.setAttribute("aria-expanded", "false");
+      },
+      toggle() {
+        if (isOpenState) ctrl.close();
+        else ctrl.open();
+      },
+      setItems(nextItems) {
+        currentItems = nextItems.slice();
+        render();
+      },
+      setValue(nextVal) {
+        currentValue = nextVal;
+        render();
+      },
+    };
+
+    triggerEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      ctrl.toggle();
+    });
+
+    menuEl.addEventListener("keydown", (e) => {
+      const opts = Array.from(menuEl.querySelectorAll(".nemo-menu-item"));
+      if (!opts.length) return;
+      const curIdx = opts.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        opts[(curIdx + 1) % opts.length].focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        opts[(curIdx - 1 + opts.length) % opts.length].focus();
+      }
+    });
+
+    openMenus.add(ctrl);
+    render();
+    return ctrl;
+  }
 
   let ws = null;
   let currentSessionId = null;
@@ -195,16 +417,33 @@
     rpmBarFill.style.width = `${pct}%`;
   }
 
+  let modelMenuCtrl = null;
+  let modeMenuCtrl = null;
+  let thinkingMenuCtrl = null;
+
+  function syncModelLabels(slug) {
+    if (!slug) return;
+    modelSelect.value = slug;
+    const info = describeModel(slug);
+    if (modelTriggerLabel) {
+      modelTriggerLabel.textContent = info.short;
+      modelTriggerLabel.title = slug;
+    }
+    modelMenuCtrl?.setValue(slug);
+  }
+
   function syncModeLabels(mode) {
     modeSelect.value = mode;
     composerModeLabel.textContent = `Mode: ${mode}`;
     toolsModeBtn.classList.toggle("mode-edit", mode === "edit");
+    modeMenuCtrl?.setValue(mode);
   }
 
   function syncThinkingLabels(level) {
     if (!THINKING_LABELS[level]) return;
     thinkingSelect.value = level;
     composerThinkingLabel.textContent = `Thinking: ${THINKING_LABELS[level]}`;
+    thinkingMenuCtrl?.setValue(level);
   }
 
   function setRunning(running) {
@@ -305,15 +544,43 @@
 
     const controls = document.createElement("div");
     controls.className = "nemo-chart-actions";
-    const typeSel = document.createElement("select");
-    for (const [val, lbl] of [["bar", "Bar"], ["line", "Line"], ["pie", "Pie"], ["doughnut", "Doughnut"]]) {
-      const opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = lbl;
-      typeSel.appendChild(opt);
-    }
+    const CHART_TYPES = [
+      { value: "bar", title: "Bar", desc: "Compare values side-by-side" },
+      { value: "line", title: "Line", desc: "Show trend across categories" },
+      { value: "pie", title: "Pie", desc: "Proportional share breakdown" },
+      { value: "doughnut", title: "Doughnut", desc: "Ring share comparison" },
+    ];
     const initType = String(spec.type || spec.chart_type || "bar").toLowerCase();
-    typeSel.value = ["bar", "line", "pie", "doughnut"].includes(initType) ? initType : "bar";
+    let currentChartType = ["bar", "line", "pie", "doughnut"].includes(initType) ? initType : "bar";
+
+    const typeWrapper = document.createElement("div");
+    typeWrapper.className = "nemo-select nemo-select-sm";
+    const typeTrigger = document.createElement("button");
+    typeTrigger.type = "button";
+    typeTrigger.className = "nemo-select-trigger";
+    typeTrigger.setAttribute("aria-haspopup", "listbox");
+    typeTrigger.setAttribute("aria-expanded", "false");
+    const typeLabel = document.createElement("span");
+    typeLabel.textContent = CHART_TYPES.find((t) => t.value === currentChartType)?.title || "Bar";
+    const caret = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    caret.setAttribute("class", "nemo-caret");
+    caret.setAttribute("width", "11");
+    caret.setAttribute("height", "11");
+    caret.setAttribute("viewBox", "0 0 24 24");
+    caret.setAttribute("fill", "none");
+    caret.setAttribute("stroke", "currentColor");
+    caret.setAttribute("stroke-width", "2.2");
+    caret.setAttribute("stroke-linecap", "round");
+    caret.setAttribute("stroke-linejoin", "round");
+    const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    poly.setAttribute("points", "6 9 12 15 18 9");
+    caret.appendChild(poly);
+    typeTrigger.append(typeLabel, caret);
+
+    const typeMenu = document.createElement("div");
+    typeMenu.className = "nemo-menu nemo-menu-right hidden";
+    typeMenu.setAttribute("role", "listbox");
+    typeWrapper.append(typeTrigger, typeMenu);
 
     const pngBtn = document.createElement("button");
     pngBtn.type = "button";
@@ -325,7 +592,7 @@
     csvBtn.className = "copy-btn";
     csvBtn.textContent = "CSV";
 
-    controls.append(typeSel, pngBtn, csvBtn);
+    controls.append(typeWrapper, pngBtn, csvBtn);
     hdr.append(titleWrap, controls);
 
     const canvasWrap = document.createElement("div");
@@ -361,7 +628,7 @@
     }
 
     function draw() {
-      const ctype = typeSel.value;
+      const ctype = currentChartType;
       const dpr = window.devicePixelRatio || 1;
       const W = Math.max(180, canvasWrap.clientWidth || 320);
       const compact = W < 400;
@@ -564,7 +831,19 @@
       }
     });
     cv.addEventListener("mouseleave", () => tip.classList.add("hidden"));
-    typeSel.addEventListener("change", draw);
+    createCustomMenu({
+      wrapperEl: typeWrapper,
+      triggerEl: typeTrigger,
+      menuEl: typeMenu,
+      items: CHART_TYPES,
+      value: currentChartType,
+      header: "Chart Type",
+      onSelect(val, item) {
+        currentChartType = val;
+        typeLabel.textContent = item.title;
+        draw();
+      },
+    });
 
     pngBtn.addEventListener("click", () => {
       const a = document.createElement("a");
@@ -1002,14 +1281,23 @@
   function populateModels(defaultModel, altModel) {
     const options = Array.from(new Set([defaultModel, altModel].filter(Boolean)));
     modelSelect.innerHTML = "";
+    const menuItems = [];
     for (const slug of options) {
+      const info = describeModel(slug);
       const opt = document.createElement("option");
       opt.value = slug;
-      opt.textContent = slug.split("/").pop() || slug;
+      opt.textContent = info.short;
       opt.title = slug;
       modelSelect.appendChild(opt);
+      menuItems.push({
+        value: slug,
+        title: info.title,
+        badge: info.badge,
+        desc: info.desc,
+      });
     }
-    if (defaultModel) modelSelect.value = defaultModel;
+    modelMenuCtrl?.setItems(menuItems);
+    if (defaultModel) syncModelLabels(defaultModel);
   }
 
   function showApproval(ev) {
@@ -1189,14 +1477,14 @@
       } else if (ev.type === "session_loaded") {
         currentSessionId = ev.session_id;
         syncModeLabels(ev.mode || "readonly");
-        if (ev.model) modelSelect.value = ev.model;
+        if (ev.model) syncModelLabels(ev.model);
         renderSavedMessages(ev.messages);
         refreshSessions();
         updateJumpBottomBtn();
         chatInput.focus();
       } else if (ev.type === "state") {
         if (ev.mode) syncModeLabels(ev.mode);
-        if (ev.model) modelSelect.value = ev.model;
+        if (ev.model) syncModelLabels(ev.model);
         if (ev.thinking) syncThinkingLabels(ev.thinking);
       } else if (ev.type === "step") {
         stepPill.textContent = `Step ${ev.step}/${ev.max_steps}`;
@@ -1382,27 +1670,59 @@
     chatInput.focus();
   });
 
+  if (modelDropdown && modelTrigger && modelMenu) {
+    modelMenuCtrl = createCustomMenu({
+      wrapperEl: modelDropdown,
+      triggerEl: modelTrigger,
+      menuEl: modelMenu,
+      items: [],
+      value: modelSelect.value,
+      header: "Select Model",
+      onSelect(val) {
+        syncModelLabels(val);
+        ws?.send(JSON.stringify({ type: "set_model", model: val }));
+      },
+    });
+  }
+
+  if (modeDropdown && toolsModeBtn && modeMenu) {
+    modeMenuCtrl = createCustomMenu({
+      wrapperEl: modeDropdown,
+      triggerEl: toolsModeBtn,
+      menuEl: modeMenu,
+      items: MODE_ITEMS,
+      value: modeSelect.value || "readonly",
+      header: "Execution Mode",
+      onSelect(val) {
+        syncModeLabels(val);
+        ws?.send(JSON.stringify({ type: "set_mode", mode: val }));
+      },
+    });
+  }
+
+  if (thinkingDropdown && composerThinkingBtn && thinkingMenu) {
+    thinkingMenuCtrl = createCustomMenu({
+      wrapperEl: thinkingDropdown,
+      triggerEl: composerThinkingBtn,
+      menuEl: thinkingMenu,
+      items: THINKING_ITEMS,
+      value: thinkingSelect.value || "balanced",
+      header: "Thinking Depth",
+      onSelect(val) {
+        syncThinkingLabels(val);
+        ws?.send(JSON.stringify({ type: "set_thinking", level: val }));
+      },
+    });
+  }
+
   modeSelect.addEventListener("change", () => {
     syncModeLabels(modeSelect.value);
     ws?.send(JSON.stringify({ type: "set_mode", mode: modeSelect.value }));
   });
 
-  toolsModeBtn.addEventListener("click", () => {
-    const next = modeSelect.value === "readonly" ? "edit" : "readonly";
-    syncModeLabels(next);
-    ws?.send(JSON.stringify({ type: "set_mode", mode: next }));
-  });
-
   thinkingSelect.addEventListener("change", () => {
     syncThinkingLabels(thinkingSelect.value);
     ws?.send(JSON.stringify({ type: "set_thinking", level: thinkingSelect.value }));
-  });
-
-  composerThinkingBtn.addEventListener("click", () => {
-    const idx = THINKING_ORDER.indexOf(thinkingSelect.value);
-    const next = THINKING_ORDER[(idx + 1) % THINKING_ORDER.length];
-    syncThinkingLabels(next);
-    ws?.send(JSON.stringify({ type: "set_thinking", level: next }));
   });
 
   quickRememberBtn.addEventListener("click", () => {
@@ -1411,6 +1731,7 @@
   });
 
   modelSelect.addEventListener("change", () => {
+    syncModelLabels(modelSelect.value);
     ws?.send(JSON.stringify({ type: "set_model", model: modelSelect.value }));
   });
 

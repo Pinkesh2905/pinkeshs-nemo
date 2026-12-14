@@ -956,12 +956,11 @@ html, body {
     gap: 6px;
   }
   .roots-pill { max-width: 130px; }
-  .pill-select { max-width: 195px; }
-  .pill-select select {
-    max-width: 135px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .pill-select { max-width: 205px; }
+  .nemo-select-value { max-width: 130px; }
+  .nemo-menu {
+    min-width: 210px;
+    max-width: calc(100vw - 74px);
   }
   .side-drawer:not(.collapsed) {
     position: fixed;
@@ -1004,7 +1003,7 @@ html, body {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 14px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .nemo-chart-head {
@@ -1019,13 +1018,19 @@ html, body {
 .nemo-chart-title { font-size: 14px; font-weight: 700; color: var(--ink); }
 .nemo-chart-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .nemo-chart-actions { display: flex; align-items: center; gap: 6px; }
-.nemo-chart-actions select {
+.nemo-select.nemo-select-sm .nemo-select-trigger {
   min-height: 28px;
-  padding: 3px 8px;
+  padding: 3px 10px;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--surface);
+  color: var(--ink);
   font-size: 11.5px;
+  font-weight: 600;
+  gap: 6px;
+}
+.nemo-select.nemo-select-sm .nemo-menu {
+  min-width: 152px;
 }
 
 .nemo-chart-canvas-wrap { position: relative; width: 100%; overflow: hidden; }
@@ -1085,4 +1090,194 @@ html, body {
   background: var(--ink);
   color: #ffffff;
   border-color: var(--ink);
+}
+
+/* Custom Popover Dropdowns (Claude / Antigravity style) */
+.nemo-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.nemo-select-trigger {
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+
+.nemo-select-trigger:hover,
+.nemo-select.is-open .nemo-select-trigger {
+  border-color: var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.nemo-select.is-open .tool-chip.mode-edit {
+  background: rgba(255, 212, 71, 0.34);
+  border-color: var(--ink);
+}
+
+.nemo-select-kicker {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.nemo-select-value {
+  color: var(--ink);
+  font-weight: 600;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nemo-caret {
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.nemo-select.is-open .nemo-caret {
+  transform: rotate(180deg);
+  color: var(--ink);
+}
+
+@keyframes nemo-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nemo-menu-up-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.nemo-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 258px;
+  max-width: min(320px, calc(100vw - 32px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 6px;
+  box-shadow: 0 14px 36px rgba(31, 31, 34, 0.14), 0 2px 8px rgba(31, 31, 34, 0.05);
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: nemo-menu-in 0.12s ease-out;
+}
+
+.nemo-menu.nemo-menu-right {
+  left: auto;
+  right: 0;
+}
+
+.nemo-menu.nemo-menu-up {
+  top: auto;
+  bottom: calc(100% + 8px);
+  animation: nemo-menu-up-in 0.12s ease-out;
+}
+
+.nemo-menu-header {
+  padding: 5px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.nemo-menu-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.nemo-menu-item:hover,
+.nemo-menu-item:focus-visible {
+  background: var(--bg);
+  outline: none;
+}
+
+.nemo-menu-item.active {
+  background: rgba(255, 212, 71, 0.22);
+  border-color: rgba(255, 212, 71, 0.65);
+}
+
+.nemo-menu-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nemo-menu-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nemo-menu-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nemo-menu-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+
+.nemo-menu-item.active .nemo-menu-badge {
+  background: var(--nemo-yellow);
+}
+
+.nemo-menu-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.nemo-menu-check {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  opacity: 0;
+}
+
+.nemo-menu-item.active .nemo-menu-check {
+  opacity: 1;
 }
