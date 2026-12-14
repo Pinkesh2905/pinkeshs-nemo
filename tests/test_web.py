@@ -85,6 +85,12 @@ def test_web_http_auth_and_rejected_ws_origin(tmp_path: Path) -> None:
         ok = client.get("/?token=secret-tok-123")
         assert ok.status_code == 200
         assert "Pinkesh's Nemo" in ok.text
+        assert "/static/app.js?v=" in ok.text
+        assert "no-store" in ok.headers.get("cache-control", "")
+
+        js = client.get("/static/app.js")
+        assert js.status_code == 200
+        assert "no-store" in js.headers.get("cache-control", "")
 
         # Cookie set by GET / grants access to API and logo static assets
         health = client.get("/api/health")

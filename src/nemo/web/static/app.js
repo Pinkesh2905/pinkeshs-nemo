@@ -485,6 +485,10 @@
     });
 
     requestAnimationFrame(draw);
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => draw());
+      ro.observe(canvasWrap);
+    }
   }
 
   function renderMarkdownInto(container, mdText) {

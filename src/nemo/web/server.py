@@ -305,7 +305,22 @@ def create_app(
     ) -> Response:
         _require_http_token(request, deps.token, token_param=token_q)
         html_path = STATIC_DIR / "index.html"
-        resp = HTMLResponse(html_path.read_text(encoding="utf-8"))
+        html_text = html_path.read_text(encoding="utf-8")
+        try:
+            ver = str(
+                int(
+                    max(
+                        (STATIC_DIR / "app.js").stat().st_mtime,
+                        (STATIC_DIR / "styles.css").stat().st_mtime,
+                    )
+                )
+            )
+            html_text = html_text.replace('/static/styles.css"', f'/static/styles.css?v={ver}"')
+            html_text = html_text.replace('/static/app.js"', f'/static/app.js?v={ver}"')
+        except OSError:
+            pass
+        resp = HTMLResponse(html_text)
+        resp.headers["Cache-Control"] = "no-store"
         resp.headers["Content-Security-Policy"] = (
             "frame-ancestors 'self' chrome-extension://*"
         )
@@ -327,7 +342,12 @@ def create_app(
         if STATIC_DIR.resolve() not in target.parents or not target.is_file():
             raise HTTPException(status_code=404, detail="Not found")
         media_type = _STATIC_MEDIA_TYPES.get(target.suffix.lower())
-        return FileResponse(target, media_type=media_type)
+        headers = (
+            {"Cache-Control": "no-cache, no-store, must-revalidate"}
+            if target.suffix.lower() in {".js", ".css", ".html"}
+            else None
+        )
+        return FileResponse(target, media_type=media_type, headers=headers)
 
     @app.get("/api/health")
     async def api_health(request: Request) -> JSONResponse:
