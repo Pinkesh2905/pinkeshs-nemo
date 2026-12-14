@@ -48,7 +48,8 @@ class ConsoleStyle:
     """UTF-8 and ANSI color helper with --no-color fallback."""
 
     def __init__(self, use_color: bool = True) -> None:
-        self.use_color = use_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+        is_tty = bool(sys.stdout is not None and hasattr(sys.stdout, "isatty") and sys.stdout.isatty())
+        self.use_color = use_color and is_tty and "NO_COLOR" not in os.environ
         if self.use_color and sys.platform == "win32":
             _enable_windows_ansi()
 
@@ -83,6 +84,24 @@ def _enable_windows_ansi() -> None:
 
 
 def _configure_utf8_streams() -> None:
+    # Under pythonw.exe (Task Scheduler / Desktop shortcut), stdout/stderr are None.
+    if sys.stdout is None or sys.stderr is None:
+        from nemo.config import get_data_dir
+
+        log_target: Any
+        try:
+            log_path = get_data_dir() / "service.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            mode = "w" if (log_path.exists() and log_path.stat().st_size > 262_144) else "a"
+            log_target = log_path.open(mode, encoding="utf-8", errors="replace")
+        except OSError:
+            log_target = open(os.devnull, "w", encoding="utf-8")
+        if sys.stdout is None:
+            sys.stdout = log_target
+        if sys.stderr is None:
+            sys.stderr = log_target
+        return
+
     for stream_name in ("stdout", "stderr"):
         stream = getattr(sys, stream_name, None)
         if stream is not None and hasattr(stream, "reconfigure"):
@@ -182,6 +201,33 @@ def _build_parser() -> argparse.ArgumentParser:
     web_p.add_argument("--port", type=int, default=None, help="Port to bind on 127.0.0.1 (default 8765).")
     web_p.add_argument("--open", action="store_true", help="Open the Web UI in your browser.")
     web_p.add_argument("--no-open", action="store_true", help="Do not automatically open a browser tab.")
+
+    tray_p = sub.add_parser("tray", parents=[common], help="Run Web UI with lightweight system tray icon and hotkey.")
+    tray_p.add_argument("--hotkey", default="Ctrl+Alt+N", help="Global hotkey to open Nemo (default Ctrl+Alt+N).")
+
+    svc_p = sub.add_parser("service", parents=[common], help="Manage auto-start Windows Task Scheduler service.")
+    svc_sub = svc_p.add_subparsers(dest="service_action")
+    svc_inst = svc_sub.add_parser("install", help="Install hidden logon service, global nemo shim, and Desktop shortcut.")
+    svc_inst.add_argument("--no-tray", action="store_true", help="Run headless web service without tray/hotkey.")
+    svc_inst.add_argument("--no-shortcut", action="store_true", help="Skip creating Desktop shortcut.")
+    svc_inst.add_argument("--no-shim", action="store_true", help="Skip creating global nemo.cmd shim.")
+    svc_inst.add_argument("--start", action="store_true", help="Start the scheduled task immediately.")
+    svc_uninst = svc_sub.add_parser("uninstall", help="Remove Windows Task Scheduler startup task.")
+    svc_uninst.add_argument("--keep-shortcut", action="store_true", help="Keep Desktop shortcut.")
+    svc_sub.add_parser("status", help="Show startup service, web listener, shim, and shortcut status.")
+
+    shim_p = sub.add_parser("shim", parents=[common], help="Install or remove global nemo.cmd PATH shim.")
+    shim_sub = shim_p.add_subparsers(dest="shim_action")
+    shim_inst = shim_sub.add_parser("install", help="Create nemo.cmd on user PATH.")
+    shim_inst.add_argument("--bin-dir", default=None, help="Target directory for nemo.cmd.")
+    shim_uninst = shim_sub.add_parser("uninstall", help="Remove nemo.cmd.")
+    shim_uninst.add_argument("--bin-dir", default=None, help="Target directory containing nemo.cmd.")
+    shim_sub.add_parser("status", help="Show global shim status.")
+
+    sc_p = sub.add_parser("shortcut", parents=[common], help="Create or remove Desktop shortcut.")
+    sc_sub = sc_p.add_subparsers(dest="shortcut_action")
+    sc_sub.add_parser("install", help="Create Pinkesh's Nemo Desktop shortcut.")
+    sc_sub.add_parser("uninstall", help="Remove Pinkesh's Nemo Desktop shortcut.")
 
     return parser
 
@@ -622,6 +668,7 @@ def _cmd_sessions(args: argparse.Namespace, style: ConsoleStyle) -> int:
 
 def _cmd_web(args: argparse.Namespace, style: ConsoleStyle) -> int:
     import uvicorn
+    from nemo.service import is_port_listening
     from nemo.web.server import create_app, ensure_web_token
 
     cfg, token = ensure_web_token()
@@ -640,6 +687,13 @@ def _cmd_web(args: argparse.Namespace, style: ConsoleStyle) -> int:
     host = "127.0.0.1"
     port = cfg.web_port
     url = f"http://{host}:{port}/?token={token}"
+    should_open = bool(getattr(args, "open", False)) or not bool(getattr(args, "no_open", False))
+
+    if is_port_listening(host, port):
+        print(style.green(f"Nemo Web UI is already running at {url}"), flush=True)
+        if should_open:
+            webbrowser.open(url)
+        return 0
 
     print(style.bold(f"Nemo Web UI v{__version__}"), flush=True)
     print(style.green(f"Open: {url}"), flush=True)
@@ -650,13 +704,140 @@ def _cmd_web(args: argparse.Namespace, style: ConsoleStyle) -> int:
             flush=True,
         )
 
-    should_open = bool(getattr(args, "open", False)) or not bool(getattr(args, "no_open", False))
     if should_open:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
 
     app = create_app(config=cfg)
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level="warning",
+        access_log=False,
+        timeout_keep_alive=15,
+        limit_concurrency=20,
+    )
     return 0
+
+
+def _cmd_tray(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    from nemo.tray import run_tray
+    from nemo.web.server import ensure_web_token
+
+    cfg, _ = ensure_web_token()
+    if getattr(args, "model", None):
+        cfg.model = args.model
+    if getattr(args, "mode", None):
+        cfg.mode = args.mode
+    if getattr(args, "no_thinking", False):
+        cfg.enable_thinking = False
+    if getattr(args, "dir", None):
+        cfg.allowed_roots = [str(Path(d).expanduser().resolve()) for d in args.dir]
+    hotkey = str(getattr(args, "hotkey", "Ctrl+Alt+N"))
+    try:
+        return run_tray(config=cfg, hotkey=hotkey)
+    except Exception as exc:
+        print(style.red(f"Error: {exc}"))
+        return 1
+
+
+def _cmd_service(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    from nemo.service import (
+        get_service_status,
+        install_desktop_shortcut,
+        install_service,
+        install_shim,
+        start_service_now,
+        uninstall_desktop_shortcut,
+        uninstall_service,
+    )
+
+    action = getattr(args, "service_action", None) or "status"
+    cfg = load_config()
+    if action == "status":
+        st = get_service_status(port=cfg.web_port)
+        print(f"Task Scheduler ({'NemoWebService'}): {st.task_state}")
+        print(f"Web UI (127.0.0.1:{cfg.web_port}): {'listening' if st.web_listening else 'not running'}")
+        print(f"Global shim: {st.shim_path or 'not installed'}")
+        print(f"Desktop shortcut: {st.shortcut_path or 'not installed'}")
+        return 0
+    if action == "install":
+        try:
+            use_tray = not bool(getattr(args, "no_tray", False))
+            install_service(use_tray=use_tray)
+            print(style.green("Registered hidden Task Scheduler startup task 'NemoWebService'."))
+            if not getattr(args, "no_shim", False):
+                shim_path, path_updated = install_shim()
+                msg = f"Global shim installed at {shim_path}"
+                if path_updated:
+                    msg += " (added folder to User PATH; open a new terminal to use `nemo`)"
+                print(style.green(msg))
+            if not getattr(args, "no_shortcut", False):
+                sc_path = install_desktop_shortcut()
+                print(style.green(f"Desktop shortcut created at {sc_path}"))
+            if getattr(args, "start", False):
+                start_service_now()
+                print(style.green("Started NemoWebService."))
+            return 0
+        except Exception as exc:
+            print(style.red(f"Error: {exc}"))
+            return 1
+    if action == "uninstall":
+        removed = uninstall_service()
+        if removed:
+            print(style.green("Removed Task Scheduler task 'NemoWebService'."))
+        else:
+            print(style.dim("Task Scheduler task 'NemoWebService' was not installed."))
+        if not getattr(args, "keep_shortcut", False):
+            if uninstall_desktop_shortcut():
+                print(style.green("Removed Desktop shortcut."))
+        return 0
+    return 1
+
+
+def _cmd_shim(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    from nemo.service import find_installed_shim, install_shim, uninstall_shim
+
+    action = getattr(args, "shim_action", None) or "status"
+    bin_dir = Path(args.bin_dir).expanduser() if getattr(args, "bin_dir", None) else None
+    if action == "status":
+        found = find_installed_shim()
+        print(f"Global shim: {found or 'not installed'}")
+        return 0
+    if action == "install":
+        shim_path, updated = install_shim(bin_dir)
+        print(style.green(f"Installed shim: {shim_path}"))
+        if updated:
+            print(style.yellow("Added directory to User PATH. Open a new terminal and run `nemo --version`."))
+        return 0
+    if action == "uninstall":
+        if uninstall_shim(bin_dir):
+            print(style.green("Removed nemo.cmd shim."))
+        else:
+            print(style.dim("No nemo.cmd shim found."))
+        return 0
+    return 1
+
+
+def _cmd_shortcut(args: argparse.Namespace, style: ConsoleStyle) -> int:
+    from nemo.service import install_desktop_shortcut, uninstall_desktop_shortcut
+
+    action = getattr(args, "shortcut_action", None) or "install"
+    if action == "install":
+        try:
+            path = install_desktop_shortcut()
+            print(style.green(f"Created Desktop shortcut: {path}"))
+            return 0
+        except Exception as exc:
+            print(style.red(f"Error: {exc}"))
+            return 1
+    if action == "uninstall":
+        if uninstall_desktop_shortcut():
+            print(style.green("Removed Desktop shortcut."))
+        else:
+            print(style.dim("Desktop shortcut not found."))
+        return 0
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -679,6 +860,14 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_sessions(args, style)
     if cmd == "web":
         return _cmd_web(args, style)
+    if cmd == "tray":
+        return _cmd_tray(args, style)
+    if cmd == "service":
+        return _cmd_service(args, style)
+    if cmd == "shim":
+        return _cmd_shim(args, style)
+    if cmd == "shortcut":
+        return _cmd_shortcut(args, style)
     if cmd == "doctor":
         return asyncio.run(
             _cmd_doctor(

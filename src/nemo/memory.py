@@ -346,10 +346,13 @@ class SessionStore:
             return cur.rowcount > 0
 
     def purge_sessions(self) -> int:
-        """Delete all saved sessions and messages."""
+        """Delete all saved sessions and messages and reclaim disk space."""
         with self._connect() as conn:
             count_row = conn.execute("SELECT COUNT(*) AS c FROM sessions").fetchone()
             count = int(count_row["c"]) if count_row else 0
             conn.execute("DELETE FROM messages")
             conn.execute("DELETE FROM sessions")
+        with self._connect() as conn:
+            conn.isolation_level = None
+            conn.execute("VACUUM")
         return count
