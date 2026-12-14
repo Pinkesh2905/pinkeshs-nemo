@@ -754,6 +754,8 @@
 
     const content = document.createElement("div");
     content.className = "msg-content";
+    const reportActions = document.createElement("div");
+    reportActions.className = "report-file-actions";
 
     const turn = {
       row,
@@ -764,6 +766,7 @@
       reasoningText,
       toolRows,
       content,
+      reportActions,
       rawContent: "",
       rawReasoning: "",
       dirtyContent: false,
@@ -776,7 +779,7 @@
       copyWithFeedback(copyAnswerBtn, turn.rawContent)
     );
 
-    body.append(head, traceBox, content);
+    body.append(head, traceBox, content, reportActions);
     row.append(avatar, body);
     chatLog.appendChild(row);
     syncHeroVisibility();
@@ -1140,24 +1143,30 @@
             const m = text.match(/^Generated .*? at (.+?) \(\d+/);
             if (m && m[1]) {
               const filePath = m[1].trim();
-              const actions = document.createElement("div");
-              actions.className = "report-file-actions";
-              const base = `/api/files/download?path=${encodeURIComponent(filePath)}${pageToken ? `&token=${encodeURIComponent(pageToken)}` : ""}`;
-              if (/\.(html|pdf)$/i.test(filePath)) {
-                const openLink = document.createElement("a");
-                openLink.className = "report-action-pill primary";
-                openLink.href = `${base}&inline=1`;
-                openLink.target = "_blank";
-                openLink.rel = "noopener";
-                openLink.textContent = /\.html$/i.test(filePath) ? "Open Interactive Chart" : "Open PDF";
-                actions.appendChild(openLink);
+              const buildActions = () => {
+                const actions = document.createElement("div");
+                actions.className = "report-file-actions";
+                const base = `/api/files/download?path=${encodeURIComponent(filePath)}${pageToken ? `&token=${encodeURIComponent(pageToken)}` : ""}`;
+                if (/\.(html|pdf)$/i.test(filePath)) {
+                  const openLink = document.createElement("a");
+                  openLink.className = "report-action-pill primary";
+                  openLink.href = `${base}&inline=1`;
+                  openLink.target = "_blank";
+                  openLink.rel = "noopener";
+                  openLink.textContent = /\.html$/i.test(filePath) ? "Open Interactive Chart" : "Open PDF";
+                  actions.appendChild(openLink);
+                }
+                const dlLink = document.createElement("a");
+                dlLink.className = "report-action-pill";
+                dlLink.href = base;
+                dlLink.textContent = `Download ${filePath.split(/[\\/]/).pop()}`;
+                actions.appendChild(dlLink);
+                return actions;
+              };
+              last.row.appendChild(buildActions());
+              if (activeTurn.reportActions) {
+                activeTurn.reportActions.appendChild(buildActions());
               }
-              const dlLink = document.createElement("a");
-              dlLink.className = "report-action-pill";
-              dlLink.href = base;
-              dlLink.textContent = `Download ${filePath.split(/[\\/]/).pop()}`;
-              actions.appendChild(dlLink);
-              last.row.appendChild(actions);
             }
           }
         }

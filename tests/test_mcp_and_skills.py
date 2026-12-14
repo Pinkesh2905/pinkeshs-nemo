@@ -272,7 +272,8 @@ def test_mysql_safety_and_multidb_isolation_prompt(tmp_path: Path) -> None:
     assert "MySQL Multi-DB Isolation Rules" not in prompt_no_mysql
 
     prompt_with_mysql = build_system_prompt(safety, has_mysql_tools=True)
-    assert "MySQL Multi-DB Isolation Rules" in prompt_with_mysql
+    assert "MySQL Multi-DB Isolation" in prompt_with_mysql
+    assert "information_schema.tables" in prompt_with_mysql
     assert "ABT" in prompt_with_mysql
 
 
