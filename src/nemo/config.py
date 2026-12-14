@@ -20,7 +20,10 @@ KEYRING_SERVICE = "nemo-agent"
 KEYRING_USERNAME = "nvidia_api_key"
 DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
-ALT_MODEL = "nvidia/nemotron-3-super-120b-a12b"
+ALT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+_RETIRED_MODEL_MAP = {
+    "nvidia/nemotron-3-super-120b-a12b": ALT_MODEL,
+}
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ENV_LOADED_KEYS: dict[str, tuple[Path, str]] = {}
 
@@ -215,6 +218,8 @@ def load_config(config_path: Path | None = None) -> NemoConfig:
 
     if cfg.mode not in {"readonly", "edit"}:
         raise ValueError(f"Invalid mode {cfg.mode!r}; expected 'readonly' or 'edit'.")
+    cfg.model = _RETIRED_MODEL_MAP.get(cfg.model, cfg.model)
+    cfg.alt_model = _RETIRED_MODEL_MAP.get(cfg.alt_model, cfg.alt_model)
     return cfg
 
 

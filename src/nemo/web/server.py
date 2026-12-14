@@ -29,6 +29,7 @@ from nemo import __version__
 from nemo.agent import AgentCallbacks, AgentSession
 from nemo.audit import AuditLogger, get_audit_log_path
 from nemo.config import (
+    ALT_MODEL,
     NemoConfig,
     get_api_key,
     get_config_path,
@@ -452,7 +453,11 @@ def _build_session_for_ws(
             if mode is None and summary.mode in {"readonly", "edit"}:
                 use_mode = summary.mode
             if model is None and summary.model:
-                use_model = summary.model
+                use_model = (
+                    deps.config.alt_model or ALT_MODEL
+                    if summary.model == "nvidia/nemotron-3-super-120b-a12b"
+                    else summary.model
+                )
 
     safety = SafetyPolicy(
         mode=use_mode,  # type: ignore[arg-type]

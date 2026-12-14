@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import json
 from typing import Any
 
-from openai import AsyncOpenAI, RateLimitError
+from openai import APIStatusError, AsyncOpenAI, RateLimitError
 
 from nemo.config import NemoConfig
 from nemo.ratelimit import SharedRateLimiter, get_shared_limiter
@@ -219,6 +219,13 @@ class NemotronClient:
                 await self.rate_limiter.wait_for_429(
                     attempt=attempt, retry_after=retry_after, on_tick=_tick
                 )
+            except APIStatusError as exc:
+                detail = ""
+                body = getattr(exc, "body", None)
+                if isinstance(body, dict):
+                    detail = str(body.get("detail") or body.get("message") or "").strip()
+                msg = detail or str(exc)
+                raise RuntimeError(f"NVIDIA API error (HTTP {exc.status_code}) for '{use_model}': {msg}") from exc
 
         raise RuntimeError("Unreachable retry state")  # pragma: no cover
 

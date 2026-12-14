@@ -795,13 +795,27 @@
       } else if (ev.type === "error") {
         flushTurnRender(true);
         setRunning(false);
+        const errMsg = ev.message || "Unknown error";
         if (activeTurn) {
           activeTurn.traceDot.classList.remove("running");
           activeTurn.traceDot.classList.add("error");
           activeTurn.traceLabel.textContent = "Failed";
+          const errRow = document.createElement("div");
+          errRow.className = "tool-row error";
+          const errText = document.createElement("div");
+          errText.className = "tool-result";
+          errText.textContent = errMsg;
+          errRow.appendChild(errText);
+          activeTurn.toolRows.appendChild(errRow);
+          activeTurn.traceBox.open = true;
+          if (!activeTurn.rawContent) {
+            const p = document.createElement("p");
+            p.textContent = `Error: ${errMsg}`;
+            activeTurn.content.appendChild(p);
+          }
         }
         activeTurn = null;
-        setStatus(`Error: ${ev.message}`);
+        setStatus(`Error: ${errMsg}`);
       }
     };
   }

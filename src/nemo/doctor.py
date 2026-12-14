@@ -372,7 +372,7 @@ async def run_doctor(
                     detail=f"Model {cfg.model} check failed: {exc}",
                     fix=(
                         "Verify your API key with `nemo login`/.env, or test the fallback model with "
-                        "`nemo config set model nvidia/nemotron-3-super-120b-a12b`."
+                        "`nemo config set model nvidia/nemotron-3.5-super-vl-120b-a12b`."
                     ),
                 )
             )

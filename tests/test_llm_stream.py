@@ -10,9 +10,11 @@ try:
     import httpx2 as httpx
 except ModuleNotFoundError:  # pragma: no cover
     import httpx  # type: ignore[no-redef]
-from openai import RateLimitError
+from pathlib import Path
+from openai import APIStatusError, RateLimitError
+import pytest
 
-from nemo.config import NemoConfig
+from nemo.config import ALT_MODEL, NemoConfig, load_config
 from nemo.llm import (
     NemotronClient,
     StreamCallbacks,
@@ -164,5 +166,42 @@ def test_client_retries_on_429_with_countdown() -> None:
         assert res.content == "Recovered"
         assert attempts == 2
         assert ticks == [(5, 1), (4, 1), (3, 1), (2, 1), (1, 1)]
+
+    asyncio.run(_run())
+
+
+def test_api_status_error_surfaces_detail_and_retired_model_migrates(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        'model = "nvidia/nemotron-3-super-120b-a12b"\n'
+        'alt_model = "nvidia/nemotron-3-super-120b-a12b"\n',
+        encoding="utf-8",
+    )
+    loaded = load_config(cfg_path)
+    assert loaded.model == ALT_MODEL
+    assert loaded.alt_model == ALT_MODEL
+
+    async def _run() -> None:
+        class FailingCompletions:
+            async def create(self, **kwargs: Any):
+                req = httpx.Request("POST", "https://example.com/v1/chat/completions")
+                resp = httpx.Response(410, request=req)
+                raise APIStatusError(
+                    "Error code: 410",
+                    response=resp,
+                    body={"status": 410, "detail": "Model reached end of life."},
+                )
+
+        fake_openai = SimpleNamespace(
+            chat=SimpleNamespace(completions=FailingCompletions())
+        )
+        client = NemotronClient(
+            loaded,
+            api_key="test-key",
+            rate_limiter=SharedRateLimiter(max_rpm=40, min_gap=0.0),
+            client=fake_openai,  # type: ignore[arg-type]
+        )
+        with pytest.raises(RuntimeError, match="HTTP 410.*Model reached end of life"):
+            await client.chat_stream(messages=[{"role": "user", "content": "hi"}])
 
     asyncio.run(_run())

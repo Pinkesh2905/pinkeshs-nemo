@@ -11,7 +11,7 @@ A local-first, security-hardened personal AI agent powered by **NVIDIA Nemotron*
 ## Highlights
 
 - **Streaming Nemotron Engine (`src/nemo/llm.py`, `src/nemo/ratelimit.py`)**
-  - Async OpenAI-compatible client (`nvidia/nemotron-3.5-lightning-30b-a3b` default, `nvidia/nemotron-3-super-120b-a12b` alternative) with live `reasoning_content` + `content` streaming and split tool-call delta assembly.
+  - Async OpenAI-compatible client (`nvidia/nemotron-3.5-lightning-30b-a3b` default, `nvidia/nemotron-3.5-super-vl-120b-a12b` alternative) with live `reasoning_content` + `content` streaming and split tool-call delta assembly.
   - Configurable thinking presets (`Off`, `Fast`, `Balanced`, `Deep`) and a shared async **40 RPM sliding-window + minimum-gap rate limiter** with exponential `429` backoff across all CLI & web sessions.
 - **Defense-in-Depth Safety (`src/nemo/safety.py`, `src/nemo/audit.py`)**
   - **Read-only by default:** Write tools (`write_file`, `run_command`, mutating MCP/browser tools) are omitted from model tool schemas in `readonly` mode and rejected in code if invoked.
@@ -122,7 +122,7 @@ nemo service uninstall
 nemo skills list
 nemo skills show clappia-workflow-log-audit
 nemo config show
-nemo config set model nvidia/nemotron-3-super-120b-a12b
+nemo config set model nvidia/nemotron-3.5-super-vl-120b-a12b
 nemo sessions list
 nemo sessions resume <id-or-prefix>
 nemo sessions search "<query>"
